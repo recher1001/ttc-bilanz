@@ -7,5 +7,9 @@
   "fetchOpponentRosters": true,
   "delaySeconds": 2.0,
   "userAgent": "ttc-bilanz/1.0 (private Vereinsseite; Abruf hoechstens alle 15 Minuten)",
-  "clubWebsite": "https://www.ttc1992muenchen.de/"
+  "clubWebsite": "https://www.ttc1992muenchen.de/",
+  "ttrPriority": [
+    "Jugend 19 III",
+    "Erwachsene III"
+  ]
 }

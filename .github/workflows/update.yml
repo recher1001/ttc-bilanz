@@ -1,6 +1,7 @@
 # Holt alle 15 Minuten die aktuellen Daten von den öffentlichen click-TT-Seiten und veröffentlicht sie.
+# GitHub startet Zeitpläne (schedule) oft verspätet oder gar nicht. Deshalb stößt jeder Lauf nach
+# einer Pause den nächsten selbst an (workflow_dispatch). Der Zeitplan bleibt als Reserve.
 # Optional: eigener click-TT-Zugang als Repository-Secrets CLICKTT_USER und CLICKTT_PASSWORD.
-# Läuft nur, wenn dieser Ordner das Hauptverzeichnis eines eigenen Repositorys ist.
 name: Daten aktualisieren
 on:
   schedule:
@@ -11,11 +12,12 @@ on:
     paths: [updater/**, .github/workflows/update.yml]
 permissions:
   contents: write
+  actions: write
 concurrency: update
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -31,4 +33,14 @@ jobs:
           git config user.name "ttc-bilanz-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data
-          git diff --cached --quiet || (git commit -m "Daten aktualisiert" && git push)
+          git diff --cached --quiet || (git commit -m "Daten aktualisiert" && (git push || (git pull --rebase && git push)))
+      - name: Nächsten Lauf in 15 Minuten anstoßen
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # bis zum nächsten Viertelstunden-Takt warten (mindestens 5 Minuten Pause)
+          wait=$(( 900 - $(date +%s) % 900 ))
+          [ "$wait" -lt 300 ] && wait=$(( wait + 900 ))
+          sleep "$wait"
+          gh workflow run update.yml --ref main -R "$GITHUB_REPOSITORY"

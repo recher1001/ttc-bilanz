@@ -496,6 +496,9 @@ def parse_report(soup):
     return []
 
 
+TTR_MISSING: list = []
+
+
 def parse_ttr_lists(soup):
     """Mannschaftsmeldung: Name → {"q": Q-TTR, "now": aktueller TTR (falls angezeigt)}."""
     out = {}
@@ -510,6 +513,8 @@ def parse_ttr_lists(soup):
             if not name:
                 continue
             e = out.setdefault(name_key(name), {})
+            if not to_int(cell(r, q_c)["plain"] if q_c is not None else "") and len(TTR_MISSING) < 12:
+                TTR_MISSING.append(" | ".join(c["plain"] for c in r)[:160] + "  || Kopf: " + " | ".join(h)[:120])
             if q_c is not None and to_int(cell(r, q_c)["plain"]):
                 e["q"] = to_int(cell(r, q_c)["plain"])
             if now_c is not None and to_int(cell(r, now_c)["plain"]):
@@ -621,13 +626,17 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
         cid = query_param(club_link, "club")
         try:
             club_teams = f.get(CT + f"clubTeams?club={cid}")
-            teams, seen = [], set()
+            teams, seen, cups = [], set(), []
             for tr in club_teams.find_all("tr"):
                 cells = tr.find_all("td")
                 link = next((a["href"] for a in tr.find_all("a", href=True) if "groupPage?" in a["href"]), None)
-                if not cells or not link or "pokal" in (query_param(link, "championship") or "").lower():
+                if not cells or not link:
                     continue
                 name = norm(cells[0].get_text(" ", strip=True))
+                if "pokal" in (query_param(link, "championship") or "").lower():
+                    league = norm(re.sub(r"\(Bayerischer TTV[^)]*\)", "", cells[1].get_text(" ", strip=True))) if len(cells) > 1 else ""
+                    cups.append({"name": name, "league": league or "Pokal", "url": f.absolute(link)})
+                    continue
                 key = (query_param(link, "championship"), query_param(link, "group"), name)
                 if key in seen:
                     continue
@@ -644,7 +653,7 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
                     notes.append(f"{name}: eigene Mannschaft in der Gruppe nicht erkannt")
             if teams:
                 notes.append("über die click-TT-Mannschaftsliste")
-                return teams, [], club_link, notes
+                return teams, cups, club_link, notes
             notes.append("Mannschaftsliste leer")
         except (RuntimeError, Blocked) as e:
             notes.append(f"Mannschaftsliste: {e}")
@@ -723,7 +732,7 @@ def run(cfg, dry_run=False):
         login(f, user, password)
         print("Bei click-TT angemeldet.", flush=True)
 
-    teams, pages, club_url, notes = discover_teams(f, club_nr, own_club, is_own, cfg)
+    teams, cups, club_url, notes = discover_teams(f, club_nr, own_club, is_own, cfg)
     if not teams:
         raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
     print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
@@ -736,9 +745,9 @@ def run(cfg, dry_run=False):
     def club_ttr(club_id, max_age_days, page=None):
         entry = ttr_cache["clubs"].get(club_id)
         age = now - dt.datetime.fromisoformat(entry["fetched"]) if entry else None
-        if entry and age < dt.timedelta(days=max_age_days if entry["ttr"] else 1):
+        if entry and age < (dt.timedelta(days=max_age_days) if entry["ttr"] else dt.timedelta(hours=1)):
             return entry["ttr"]
-        if refreshed[0] >= 15 and entry:  # pro Lauf nur einen Teil auffrischen
+        if refreshed[0] >= 30 and entry:  # pro Lauf nur einen Teil auffrischen
             return entry["ttr"]
         refreshed[0] += 1
         out = {}
@@ -747,9 +756,12 @@ def run(cfg, dry_run=False):
             season = cfg.get("season", "")
             links = [h for h, _, _ in links_with(page, "clubPools")
                      if query_param(h, "displayTyp") in ("vorrunde", "rueckrunde") and season in (query_param(h, "seasonName") or season)]
+            if not links:  # keine passende Saison gefunden: alle Meldungen der Seite nehmen
+                links = [h for h, _, _ in links_with(page, "clubPools") if query_param(h, "displayTyp") in ("vorrunde", "rueckrunde")]
             for href in dict.fromkeys(links):
                 for k, v in parse_ttr_lists(f.get(href)).items():
                     out.setdefault(k, {}).update(v)
+            print(f"  Q-TTR Verein {club_id}: {len(links)} Meldungen, {sum(1 for v in out.values() if v)} Werte", flush=True)
         except Blocked:
             raise
         except Exception as e:  # eine fehlende Meldung soll den Lauf nicht abbrechen
@@ -759,11 +771,37 @@ def run(cfg, dry_run=False):
         return out
 
     own_id = query_param(club_url, "club") if "clubInfoDisplay" in club_url else None
+    if own_id and "--fresh-own" in sys.argv or os.environ.get("TTC_FRESH_OWN"):
+        ttr_cache["clubs"].pop(own_id, None)
     ttr = club_ttr(own_id, 1) if own_id else {}
+    for line in TTR_MISSING:
+        print("  ohne Q-TTR:", line, flush=True)
 
     reports = {}
     opponents = {}
     out_teams = []
+    prio = [slug(x) for x in cfg.get("ttrPriority", [])]
+    order = {id(t): i for i, t in enumerate(teams)}
+    teams = sorted(teams, key=lambda t: (prio.index(slug(t["name"])) if slug(t["name"]) in prio else len(prio), order[id(t)]))
+
+    def add_reports(matches):
+        for m in matches:
+            rid = query_param(m["reportUrl"], "meeting") if m.get("reportUrl") else None
+            m["id"] = rid or slug(f"{m['date']}-{m['home']}-{m['away']}")
+            m["reportId"] = rid
+            if rid:
+                if rid in old_reports and old_reports[rid].get("games") and m["result"]:
+                    reports[rid] = old_reports[rid]
+                else:
+                    try:
+                        games = parse_report(f.get(m["reportUrl"]))
+                        reports[rid] = {"home": m["home"], "away": m["away"], "date": m["date"], "result": m["result"], "games": games}
+                    except Blocked:
+                        raise
+                    except Exception as e:
+                        print("  Spielbericht übersprungen:", rid, e)
+            m.pop("reportUrl", None)
+
     for team in teams:
         print("•", team["name"], team["league"], flush=True)
         portrait = f.get(team["url"])
@@ -797,22 +835,7 @@ def run(cfg, dry_run=False):
                 matches.append(m)
         if not matches and group:
             matches = [m for m in parse_meetings(group) if team_full in (m["home"], m["away"])]
-        for m in matches:
-            rid = query_param(m["reportUrl"], "meeting") if m["reportUrl"] else None
-            m["id"] = rid or slug(f"{m['date']}-{m['home']}-{m['away']}")
-            m["reportId"] = rid
-            if rid:
-                if rid in old_reports and old_reports[rid].get("games") and m["result"]:
-                    reports[rid] = old_reports[rid]
-                else:
-                    try:
-                        games = parse_report(f.get(m["reportUrl"]))
-                        reports[rid] = {"home": m["home"], "away": m["away"], "date": m["date"], "result": m["result"], "games": games}
-                    except Blocked:
-                        raise
-                    except Exception as e:
-                        print("  Spielbericht übersprungen:", rid, e)
-            m.pop("reportUrl", None)
+        add_reports(matches)
 
         if not table:
             notes.append(f"{team['name']}: keine Tabelle (Porträt {short_url(team['url'])}?{urllib.parse.urlparse(team['url']).query}, Gruppe {group_href or '-'})")
@@ -829,7 +852,7 @@ def run(cfg, dry_run=False):
                 if r.get("own") or not r.get("url") or r["team"] in opponents.get(team_id, {}):
                     continue
                 if r["team"] in roster_cache.get(team_id, {}) and r["team"] in ttr_cache["teams"]:
-                    roster = roster_cache[team_id][r["team"]]
+                    roster = [p for p in roster_cache[team_id][r["team"]] if "/" not in p["name"]]
                 else:
                     try:
                         page = f.get(r["url"])
@@ -866,7 +889,53 @@ def run(cfg, dry_run=False):
             "table": table,
             "matches": sorted(matches, key=lambda m: (m["date"] or "9999", m["time"] or "")),
             "players": players,
+            "_order": order[id(team)],
         })
+
+    out_teams.sort(key=lambda t: t.pop("_order"))
+
+    # Pokal: Begegnungen an die gleichnamige Mannschaft hängen (zählen nicht für die Tabelle)
+    seen_cup = set()
+    for cup in cups:
+        try:
+            u = cup["url"]
+            full_url = CT + "groupPage?" + urllib.parse.urlencode({
+                "displayTyp": "gesamt", "displayDetail": "meetings",
+                "championship": query_param(u, "championship"), "group": query_param(u, "group")})
+            cms = parse_meetings(f.get(full_url))
+            if not cms:
+                cms = parse_meetings(f.get(u))
+        except Blocked:
+            raise
+        except Exception as e:
+            notes.append(f"Pokal {cup['name']}: {e}")
+            continue
+        target = next((t for t in out_teams if t["name"] == cup["name"]), None) \
+            or next((t for t in out_teams if slug(t["name"]).split("-")[0] == slug(cup["name"]).split("-")[0] and roman(t["name"]) == roman(cup["name"])), None)
+        if not target:
+            notes.append(f"Pokal {cup['name']}: keine passende Mannschaft")
+            continue
+        own_names = {t["fullName"] for t in out_teams}
+        mine = []
+        for m in cms:
+            sides = [s for s in ("home", "away") if is_own(m[s])]
+            if not sides:
+                continue
+            side = next((s for s in sides if m[s] == target["fullName"]), None)
+            if not side:
+                # eigene Mannschaft unter anderem Namen (z. B. ohne Nummer) – nur wenn eindeutig
+                if len(sides) != 1 or (m[sides[0]] in own_names and m[sides[0]] != target["fullName"]):
+                    continue
+                side = sides[0]
+            key = (m["home"], m["away"], m["date"])
+            if key in seen_cup:
+                continue
+            seen_cup.add(key)
+            m.update({"cup": True, "competition": cup["league"], "own": side})
+            mine.append(m)
+        add_reports(mine)
+        print(f"• Pokal {cup['name']}: {len(mine)} Begegnungen", flush=True)
+        target["matches"] = sorted(target["matches"] + mine, key=lambda m: (m["date"] or "9999", m["time"] or ""))
 
     # Spieler des Vereins zusammenführen + TTR-Verlauf
     today = dt.date.today().isoformat()
