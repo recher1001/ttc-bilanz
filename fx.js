@@ -7,7 +7,7 @@ export function rally(canvas) {
   canvas._rally = true;
   const ctx = canvas.getContext("2d");
   const css = getComputedStyle(document.documentElement);
-  const accent = css.getPropertyValue("--club").trim() || "#d6363d";
+  const accent = css.getPropertyValue("--club").trim() || "#d34144";
   let W = 0, H = 0, dpr = 1, raf = 0, t0 = performance.now();
   const trail = [];
   const shots = [];

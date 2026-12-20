@@ -133,7 +133,10 @@ async function load(initial = false) {
   try {
     const club = await getJSON("data/club.json");
     if (!initial && club.generated === S.club?.generated) return updateStatus();
-    const [reports, history] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({}))]);
+    const [reports, history, status] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null)]);
+    const sb = $("#status-banner");
+    sb.hidden = !status || status.ok;
+    if (status && !status.ok) sb.innerHTML = `<strong>Automatischer Abruf klappt gerade nicht</strong> (seit ${new Date(status.since).toLocaleString("de-DE")}). Angezeigt werden die letzten erfolgreich geladenen Daten.`;
     const before = S.club ? new Set(allMatches().filter((m) => m.result).map((m) => m.id)) : null;
     for (const t of club.teams || []) for (const m of t.matches) m.team = t;
     Object.assign(S, { club, reports, history, stamp: club.generated });

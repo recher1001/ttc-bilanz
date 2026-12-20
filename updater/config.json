@@ -1,8 +1,9 @@
 {
-  "clubName": "TTC München 1992",
-  "clubUrl": "https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/clubInfoDisplay?club=HIER_VEREINSNUMMER",
+  "clubName": "TTC 1992 München",
+  "clubUrl": "https://www.mytischtennis.de/click-tt/ByTTV/26--27/verein/311049/TTC_1992_M%C3%BCnchen_e.V./info",
   "season": "2026/27",
   "fetchOpponentRosters": true,
   "delaySeconds": 2.0,
-  "userAgent": "ttc-bilanz/1.0 (private Vereinsseite; Abruf hoechstens alle 30 Minuten)"
+  "userAgent": "ttc-bilanz/1.0 (private Vereinsseite; Abruf hoechstens alle 30 Minuten)",
+  "clubWebsite": "https://www.ttc1992muenchen.de/"
 }

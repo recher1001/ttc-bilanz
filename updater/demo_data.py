@@ -37,7 +37,7 @@ today = dt.date.today()
 _y = today.year if today.month >= 8 else today.year - 1
 season_start = dt.date(_y, 9, 12)
 SEASON = f"{_y}/{str(_y + 1)[2:]}"
-club = "TTC München 1992"
+club = "TTC 1992 München"
 teams, reports, players, opponents, history = [], {}, {}, {}, {}
 for ti, (tname, league, base) in enumerate([("Herren", "Bezirksliga Süd", 1720), ("Herren II", "Bezirksklasse A Gr. 2", 1560),
                                            ("Herren III", "Kreisliga Gr. 3", 1420), ("Jugend 19", "Bezirksliga Jugend", 1300)]):

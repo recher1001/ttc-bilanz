@@ -382,6 +382,11 @@ def run(cfg, dry_run=False):
         club_url = f"https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/clubInfoDisplay?club={m.group(1)}"
     f = Fetcher(club_url, cfg.get("userAgent", "ttc-bilanz/1.0"), float(cfg.get("delaySeconds", 2)))
     own_club = cfg.get("clubName", "")
+    own_tokens = [t for t in slug(own_club).split("-") if t not in ("e", "v", "ev")]
+
+    def is_own(name: str) -> bool:
+        n = slug(name)
+        return bool(own_tokens) and all(t in n for t in own_tokens)
     old_reports = load_json(DATA / "reports.json", {})
     history = load_json(DATA / "history.json", {})
 
@@ -403,7 +408,7 @@ def run(cfg, dry_run=False):
             league = next((c for c in row if c and c != text and not re.fullmatch(r"[\d\s:./-]*", c)), "")
             teams.append({"name": text, "league": league, "url": href})
     if not teams:
-        raise SystemExit("Keine Mannschaften gefunden – stimmt clubUrl?")
+        raise RuntimeError(f"Keine Mannschaften auf {club_url} gefunden (Seitentitel: {norm(club.title.get_text()) if club.title else '-'})")
     print(f"{len(teams)} Mannschaften gefunden", flush=True)
 
     # Mannschaftsmeldungen mit TTR-Werten
@@ -429,10 +434,10 @@ def run(cfg, dry_run=False):
         group_href = next((h for h, _, _ in links_with(portrait, "groupPage")), None)
         group = f.get(group_href) if group_href else None
         table = parse_group_table(group) if group else []
-        own_names = {r["team"] for r in table if own_club and own_club.lower() in r["team"].lower()}
+        own_names = {r["team"] for r in table if is_own(r["team"])}
         team_full = next(iter(own_names), team["name"]) if len(own_names) <= 1 else team["name"]
         for r in table:
-            r["own"] = r["team"] == team_full or (own_club.lower() in r["team"].lower() and r["team"].endswith(team["name"].split()[-1]))
+            r["own"] = r["team"] == team_full
         if group_href and not team["league"]:
             team["league"] = norm((group.find("h1") or group.find("h2") or group).get_text(" ", strip=True))[:80]
 
@@ -531,6 +536,18 @@ def notice(msg: str, level: str = "notice"):
     print(f"::{level}::{msg}" if os.environ.get("GITHUB_ACTIONS") else msg, flush=True)
 
 
+def write_status(ok: bool, message: str):
+    """data/status.json nur bei Änderung neu schreiben, damit nicht jeder Lauf einen Commit erzeugt."""
+    path = DATA / "status.json"
+    old = load_json(path, {})
+    if old.get("ok") == ok and old.get("message") == message:
+        return
+    DATA.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"ok": ok, "message": message,
+                                "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")},
+                               ensure_ascii=False), "utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.json")))
@@ -539,7 +556,10 @@ def main():
     cfg = json.loads(Path(args.config).read_text("utf-8"))
     try:
         run(cfg, args.dry_run)
+        if not args.dry_run and "HIER_VEREINSNUMMER" not in cfg["clubUrl"]:
+            write_status(True, "ok")
     except Blocked as e:
+        write_status(False, f"gesperrt: {e}")
         # Bestehende Daten bleiben unverändert; kein Umgehen des Schutzes.
         msg = (f"click-TT hat den Abruf abgelehnt ({e}). Die vorhandenen Daten bleiben unverändert. "
                "Das Skript von einem normalen Internetanschluss (z. B. zu Hause) ausführen.")
@@ -547,6 +567,16 @@ def main():
             notice(msg, "warning")  # kein Fehler, damit nicht alle 30 Minuten eine Fehler-Mail kommt
         else:
             sys.exit(msg)
+    except SystemExit as e:
+        if e.code not in (0, None):
+            write_status(False, str(e.code)[:300])
+        raise
+    except Exception as e:  # unerwarteter Fehler beim Auslesen: festhalten, alte Daten behalten
+        import traceback
+        write_status(False, f"Fehler: {type(e).__name__}: {e}"[:300])
+        traceback.print_exc()
+        if not os.environ.get("GITHUB_ACTIONS"):
+            raise
 
 
 if __name__ == "__main__":

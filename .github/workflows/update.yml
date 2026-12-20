@@ -5,6 +5,9 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [updater/**, .github/workflows/update.yml]
 permissions:
   contents: write
 concurrency: update

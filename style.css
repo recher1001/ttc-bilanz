@@ -1,6 +1,6 @@
 /* TTC Bilanz – Design in den Trikotfarben des TTC 1992 München: Schwarz mit roten Lichtstreifen, Rot wie im Vereinslogo. */
 :root {
-  --club: #d6363d; --club-accent: #ec4247; --ink: #0a0a0f;
+  --club: #d34144; --club-accent: #e5484b; --ink: #0a0a0f;
   --bg: #060609; --bg2: #0e0d13; --card: rgba(255, 255, 255, .045); --card-solid: #141219; --card-hover: rgba(255, 255, 255, .07);
   --text: #f4f2f6; --muted: #9a94a6; --line: rgba(255, 255, 255, .08); --line2: rgba(255, 255, 255, .14);
   --brand: #ff7a7e; --accent: var(--club-accent);

@@ -7,7 +7,8 @@
   <meta name="description" content="Bilanzen, Ergebnisse und Q-TTR-Werte des TTC München 1992 – übersichtlich und automatisch aktualisiert.">
   <meta name="theme-color" content="#060609">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="icon" href="logo.png" type="image/png">
+  <link rel="apple-touch-icon" href="logo.png">
   <link rel="stylesheet" href="style.css">
   <script>
     // Farbschema vor dem ersten Zeichnen setzen, damit nichts aufblitzt.
@@ -18,7 +19,7 @@
 <body>
   <header class="topbar">
     <a class="brand" href="#/">
-      <img src="icon.svg" alt="" width="28" height="28">
+      <img src="logo.png" alt="TTC 1992 München" width="32" height="32">
       <span id="club-name">TTC Bilanz</span>
     </a>
     <nav class="tabs" id="nav">
@@ -38,6 +39,8 @@
   <div id="demo-banner" class="banner" hidden>
     <strong>Beispieldaten:</strong> Alle Namen und Ergebnisse sind erfunden. Echte Daten erscheinen, sobald das Update-Skript gelaufen ist.
   </div>
+
+  <div id="status-banner" class="banner" hidden></div>
 
   <main id="app" aria-live="polite"><p class="muted center">Lade Daten …</p></main>
 
