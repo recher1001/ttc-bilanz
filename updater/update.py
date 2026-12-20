@@ -8,9 +8,10 @@ Benutzung:
     python updater/update.py --dry-run  # nur abrufen und anzeigen, nichts schreiben
 
 Gelesen werden die click-TT-Seiten (Vereinsseite, Mannschaftsporträts, Gruppentabellen,
-Spielberichte, Mannschaftsmeldungen). In Bayern braucht click-TT inzwischen einen Login:
-Benutzername und Passwort kommen aus den Umgebungsvariablen CLICKTT_USER und
-CLICKTT_PASSWORD (bei GitHub als Repository-Secrets hinterlegt, nie in Dateien). Fertige Spielberichte werden
+Spielberichte, Mannschaftsmeldungen). Die Mannschaften und Gruppen-IDs kommen von der
+öffentlichen BTTV-Vereinsseite, die Ligadaten von den öffentlichen click-TT-Gruppenseiten.
+Optional kann ein eigener click-TT-Zugang genutzt werden (CLICKTT_USER / CLICKTT_PASSWORD
+als Umgebungsvariablen bzw. GitHub-Secrets). Fertige Spielberichte werden
 nur einmal geladen und danach aus data/reports.json wiederverwendet.
 """
 from __future__ import annotations
@@ -506,6 +507,140 @@ def diagnose(f: Fetcher) -> str:
     return " || ".join(out)[:1500]
 
 
+# ---------------------------------------------------------------- Mannschaften finden
+
+CT = "https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/"
+
+
+def bttv_teams(f: Fetcher, club_nr: str):
+    """Mannschaften mit Gruppen- und Mannschafts-IDs von der öffentlichen BTTV-Vereinsseite."""
+    soup = f.get(f"https://www.bttv.de/ligen/vereine/verein/mannschaften/v/{club_nr}")
+    out, seen = [], set()
+    for tr in soup.find_all("tr"):
+        cells = tr.find_all("td")
+        if not cells:
+            continue
+        for a in tr.find_all("a", href=True):
+            m = re.search(r"/click-tt/ByTTV/([^/]+)/.*?/gruppe/(\d+)/mannschaft/(\d+)", a["href"])
+            if not m or "pokal" in a["href"].lower() or (m.group(2), m.group(3)) in seen:
+                continue
+            seen.add((m.group(2), m.group(3)))
+            name = norm(re.sub(r"\(\s*\d+er\s*\)", "", cells[0].get_text(" ", strip=True)))
+            out.append({"name": name, "league": norm(re.sub(r"\(Bayerischer TTV[^)]*\)", "", cells[-1].get_text(" ", strip=True))),
+                        "round": m.group(1), "group": m.group(2), "teamtable": m.group(3)})
+    return out
+
+
+def roman(s: str):
+    found = re.findall(r"\b([IVX]{1,4})\b", norm(re.sub(r"\(.*?\)", "", s or "")))
+    return found[-1] if found else None
+
+
+def championship_candidates(found, round_):
+    """Mögliche click-TT-Spielrunden (z. B. 'B011 2026/27') zu einer mytischtennis-Runde ('26-27', 'JVR-26-27')."""
+    m = re.search(r"(\d\d)-+(\d\d)$", round_ or "")
+    if not m:
+        return list(found)
+    season = f"20{m.group(1)}/{m.group(2)}"
+    prefix = re.sub(r"[-_]+$", "", round_[:m.start()]).upper()
+    same = [c for c in found if season in c]
+    if prefix:
+        first = [c for c in same if prefix in c.upper()] + [c for c in same if re.search(r"\bJ", c)]
+    else:
+        first = [c for c in same if re.fullmatch(r"\S+ " + re.escape(season), c)]
+    codes = list(dict.fromkeys(c.split()[0] for c in found if " " in c)) or ["B011"]
+    guesses = [f"{code} {prefix} {season}" if prefix else f"{code} {season}" for code in codes]
+    return list(dict.fromkeys(first + same + guesses))
+
+
+def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
+    """Mannschaften des Vereins in click-TT finden – nur über öffentliche Seiten."""
+    notes, champs, club_link = [], [], None
+    for q in (club_nr, own_club):
+        if not q:
+            continue
+        try:
+            s = f.get(CT + "clubSearch?" + urllib.parse.urlencode({"federation": "ByTTV", "searchFor": q}))
+        except RuntimeError as e:
+            notes.append(f"Vereinssuche: {e}")
+            continue
+        for a in s.find_all("a", href=True):
+            c = query_param(a["href"], "championship")
+            if c and c not in champs:
+                champs.append(c)
+        if "clubInfoDisplay" in f.final_url:
+            club_link = f.final_url
+        for href, text, _ in links_with(s, "clubInfoDisplay"):
+            if not club_link and (is_own(text) or not text):
+                club_link = f.absolute(href)
+        if champs or club_link:
+            break
+    notes.append(f"Spielrunden: {champs or '-'}")
+
+    # Weg 1: Vereinsseite in click-TT (falls öffentlich)
+    if club_link:
+        try:
+            club = f.get(club_link)
+            pages = [club] + [f.get(h) for h, _, _ in links_with(club, "clubTeams")[:1]]
+            teams, seen = [], set()
+            for page in pages:
+                for href, text, a in links_with(page, "teamPortrait"):
+                    key = (query_param(href, "teamtable"), query_param(href, "championship"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    tr = a.find_parent("tr")
+                    row = [norm(td.get_text(" ", strip=True)) for td in tr.find_all("td")] if tr else []
+                    league = next((c for c in row if c and c != text and not re.fullmatch(r"[\d\s:./-]*", c)), "")
+                    teams.append({"name": text, "league": league, "url": f.absolute(href)})
+            if teams:
+                notes.append("über die click-TT-Vereinsseite")
+                return teams, pages, club_link, notes
+            notes.append("Vereinsseite ohne Mannschaften")
+        except (RuntimeError, Blocked) as e:
+            notes.append(f"Vereinsseite: {e}")
+
+    # Weg 2: Mannschaften von bttv.de, dann die öffentlichen Gruppenseiten von click-TT
+    try:
+        listed = bttv_teams(f, club_nr)
+    except Exception as e:
+        notes.append(f"BTTV-Vereinsseite: {e}")
+        return [], [], club_link, notes
+    teams = []
+    for t in listed:
+        group_page, used = None, None
+        for c in championship_candidates(champs, t["round"])[:6]:
+            try:
+                gp = f.get(CT + "groupPage?" + urllib.parse.urlencode({"championship": c, "group": t["group"]}))
+            except RuntimeError:
+                continue
+            if links_with(gp, "teamPortrait"):
+                group_page, used = gp, c
+                break
+        if group_page is None:
+            notes.append(f"{t['name']}: Gruppe {t['group']} nicht gefunden")
+            continue
+        portraits = links_with(group_page, "teamPortrait")
+        href = next((h for h, _, _ in portraits if query_param(h, "teamtable") == t["teamtable"]), None)
+        if not href:
+            own = [(h, txt) for h, txt, _ in portraits if is_own(txt)]
+            href = next((h for h, txt in own if roman(txt) == roman(t["name"])), own[0][0] if len(own) == 1 else None)
+        if not href:
+            notes.append(f"{t['name']}: eigene Mannschaft in Gruppe {t['group']} nicht erkannt")
+            continue
+        teams.append({"name": t["name"], "league": t["league"], "url": f.absolute(href)})
+        if used not in champs:
+            champs.append(used)
+    notes.append("über bttv.de und die Gruppenseiten")
+    pages = []
+    if club_link:
+        try:
+            pages = [f.get(club_link)]
+        except (RuntimeError, Blocked):
+            pass
+    return teams, pages, club_link or f"https://www.bttv.de/ligen/vereine/verein/v/{club_nr}", notes
+
+
 # ---------------------------------------------------------------- Hauptablauf
 
 def load_json(path: Path, default):
@@ -520,11 +655,9 @@ def run(cfg, dry_run=False):
     if "HIER_VEREINSNUMMER" in club_url:
         notice("Noch keine Vereinsadresse in updater/config.json (clubUrl) – es bleiben die Beispieldaten.")
         return
-    # Ein mytischtennis-Vereinslink enthält dieselbe Vereinsnummer wie click-TT.
-    m = re.search(r"mytischtennis\.de/.*/verein/(\d+)", club_url)
-    if m:
-        club_url = f"https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/clubInfoDisplay?club={m.group(1)}"
-    f = Fetcher(club_url, cfg.get("userAgent", "ttc-bilanz/1.0"), float(cfg.get("delaySeconds", 2)))
+    m = re.search(r"/verein/(\d+)", club_url)
+    club_nr = str(cfg.get("clubNumber") or (m.group(1) if m else ""))
+    f = Fetcher(CT, cfg.get("userAgent", "ttc-bilanz/1.0"), float(cfg.get("delaySeconds", 2)))
     own_club = cfg.get("clubName", "")
     own_tokens = [t for t in slug(own_club).split("-") if t not in ("e", "v", "ev")]
 
@@ -541,36 +674,16 @@ def run(cfg, dry_run=False):
         if now - dt.datetime.fromisoformat(old_club["opponentsFetched"]) < dt.timedelta(hours=20):
             roster_cache, roster_stamp = old_club.get("opponents", {}), old_club["opponentsFetched"]
 
+    # Optional: mit eigenem click-TT-Zugang anmelden (nicht nötig, die Ligaseiten sind öffentlich)
     user, password = os.environ.get("CLICKTT_USER", "").strip(), os.environ.get("CLICKTT_PASSWORD") or None
     if user and password:
         login(f, user, password)
         print("Bei click-TT angemeldet.", flush=True)
-    elif user or password or os.environ.get("GITHUB_ACTIONS"):
-        login(f, user, None)  # wirft LoginError mit Beschreibung des Formulars
 
-    try:
-        club = f.get(club_url)
-    except RuntimeError as e:
-        raise RuntimeError(f"{e} | Diagnose: {diagnose(f)}") from e
-    pages = [club]
-    for href, _, _ in links_with(club, "clubTeams")[:1]:
-        pages.append(f.get(href))
-
-    # Mannschaften des Vereins finden
-    teams, seen = [], set()
-    for page in pages:
-        for href, text, a in links_with(page, "teamPortrait"):
-            key = (query_param(href, "teamtable"), query_param(href, "championship"))
-            if key in seen:
-                continue
-            seen.add(key)
-            tr = a.find_parent("tr")
-            row = [norm(td.get_text(" ", strip=True)) for td in tr.find_all("td")] if tr else []
-            league = next((c for c in row if c and c != text and not re.fullmatch(r"[\d\s:./-]*", c)), "")
-            teams.append({"name": text, "league": league, "url": href})
+    teams, pages, club_url, notes = discover_teams(f, club_nr, own_club, is_own, cfg)
     if not teams:
-        raise RuntimeError(f"Keine Mannschaften auf {club_url} gefunden (Seitentitel: {norm(club.title.get_text()) if club.title else '-'})")
-    print(f"{len(teams)} Mannschaften gefunden", flush=True)
+        raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
+    print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
 
     # Mannschaftsmeldungen mit TTR-Werten
     ttr = {}
@@ -722,9 +835,6 @@ def main():
     cfg = json.loads(Path(args.config).read_text("utf-8"))
     scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
     status = load_json(DATA / "status.json", {})
-    if scheduled and not os.environ.get("CLICKTT_PASSWORD"):
-        notice("Keine click-TT-Zugangsdaten hinterlegt – nichts zu tun.")
-        return
     if scheduled and status.get("login") == "rejected":
         since = dt.datetime.fromisoformat(status["since"])
         if dt.datetime.now(dt.timezone.utc) - since < dt.timedelta(hours=23):

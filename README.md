@@ -61,51 +61,27 @@ GitHub Pages ist mit einem kostenlosen GitHub-Konto nur für **öffentliche** Re
 ## Echte Daten holen
 
 Die Daten stammen aus click-TT, der offiziellen Ergebnisdatenbank der Verbände, aus der auch mytischtennis.de seine
-Daten bezieht. Das Skript liest die Seiten des Vereins: Mannschaften, Tabellen, Spielpläne, Spielberichte,
-Spielerbilanzen und Mannschaftsmeldungen (Q-TTR).
+Daten bezieht. Es braucht keinen Zugang:
 
-In Bayern ist click-TT nur noch **mit Anmeldung** lesbar. Das Skript meldet sich deshalb mit einem eigenen
-click-TT-Zugang an, über das ganz normale Anmeldeformular.
+1. Die Mannschaften des Vereins mit ihren Gruppen-IDs kommen von der öffentlichen BTTV-Vereinsseite
+   (`bttv.de/ligen/vereine/verein/mannschaften/v/311049`).
+2. Die Spielrunde (z. B. `B011 2026/27` für den Bezirk Oberbayern-Mitte) findet das Skript über die
+   click-TT-Vereinssuche.
+3. Dann liest es die öffentlichen click-TT-Gruppenseiten, Mannschaftsporträts und Spielberichte.
 
-**Zugang hinterlegen (einmalig):**
+`.github/workflows/update.yml` macht das **alle 30 Minuten** von allein. Fertige Spielberichte werden nur einmal
+geladen, die Aufstellungen der Gegner einmal am Tag. Zur neuen Saison muss nichts angepasst werden, solange der
+BTTV die Mannschaften auf seiner Vereinsseite listet.
 
-1. Im Repository auf GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
-2. Secret `CLICKTT_USER` mit dem click-TT-Benutzernamen (bzw. der E-Mail-Adresse) anlegen.
-3. Secret `CLICKTT_PASSWORD` mit dem Passwort anlegen.
-4. Unter **Actions → Daten aktualisieren → Run workflow** einmal von Hand starten.
-
-Secrets sind verschlüsselt, niemand kann sie auf GitHub wieder ansehen, auch nicht in den Protokollen. Sie stehen
-in keiner Datei des Repositorys.
-
-**Automatisch aktualisieren:** Danach läuft `.github/workflows/update.yml` **jede Stunde** von allein. Fertige
-Spielberichte werden nur einmal geladen, die Aufstellungen der Gegner einmal am Tag. Wird die Anmeldung abgelehnt
-(z. B. nach einer Passwortänderung), versucht das Skript es nur noch einmal am Tag, damit das Konto nicht gesperrt
-wird. Auf der Seite erscheint dann ein Hinweis. Ein Captcha auf der Anmeldeseite umgeht das Skript nicht.
-
-**Vom eigenen PC** geht es auch: `CLICKTT_USER` und `CLICKTT_PASSWORD` als Umgebungsvariablen setzen, dann
+Vom eigenen PC geht es auch:
 
 ```sh
 pip install -r updater/requirements.txt
 python updater/update.py
 ```
 
-oder `updater/update-and-push.bat` / `updater/update-and-push.sh` (holen die Daten und laden sie hoch).
-
-## Daten mit dem Lesezeichen-Knopf holen (ohne click-TT-Zugang)
-
-Solange kein click-TT-Zugang da ist, kommen die Daten über einen Knopf in deinem eigenen Browser:
-
-1. Auf der Webseite unten auf **Daten holen** gehen (`import.html`). Dort einmalig einen GitHub-Schlüssel
-   (Fine-grained token, nur Repository `ttc-bilanz`, „Contents: Read and write“) eintragen und den Knopf
-   „TTC Daten holen“ als Lesezeichen speichern.
-2. Nach einem Spieltag auf mytischtennis.de (angemeldet) das Lesezeichen antippen. Es liest die Seiten des Vereins
-   (Mannschaften, Tabellen, Spielpläne, Bilanzen, neue Spielberichte) eine pro Sekunde, höchstens 150, und
-   schickt sie an die Import-Seite.
-3. Die Import-Seite lädt sie gepackt nach `data/inbox/latest.json.gz`. Daraus macht
-   `.github/workflows/import.yml` mit `updater/mytt_import.py` die Daten der Webseite.
-
-Was angekommen ist und was erkannt wurde, steht in `data/inbox/summary.json`. Zeigt mytischtennis eine
-Sicherheitsabfrage, bricht der Knopf ab.
+Optional kann ein eigener click-TT-Zugang hinterlegt werden (Secrets `CLICKTT_USER` und `CLICKTT_PASSWORD`).
+Nötig ist er nicht.
 
 ### Hinweis zu den Daten
 

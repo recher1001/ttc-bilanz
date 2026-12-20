@@ -1,10 +1,10 @@
-# Holt jede Stunde die aktuellen Daten von click-TT (mit Login) und veröffentlicht sie.
-# Zugangsdaten: Repository-Secrets CLICKTT_USER und CLICKTT_PASSWORD.
+# Holt alle 30 Minuten die aktuellen Daten von den öffentlichen click-TT-Seiten und veröffentlicht sie.
+# Optional: eigener click-TT-Zugang als Repository-Secrets CLICKTT_USER und CLICKTT_PASSWORD.
 # Läuft nur, wenn dieser Ordner das Hauptverzeichnis eines eigenen Repositorys ist.
 name: Daten aktualisieren
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
