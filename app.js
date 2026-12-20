@@ -180,7 +180,7 @@ function matchRow(m, { showTeam = false } = {}) {
       <div class="${home ? "" : "own"}">${esc(m.away)}</div>
       ${m.status ? `<div class="meta">${esc(m.status)}</div>` : ""}
     </div>
-    ${r ? pill(m.result, r.kind) : `<div style="text-align:right"><span class="pill open">${home ? "Heim" : "Ausw."}</span><div style="margin-top:.25rem">${favTag(m)}</div></div>`}
+    ${r ? pill(m.result, r.kind) : `<div style="text-align:right"><span class="pill open upcoming">${esc(untilText(m))}</span><div style="margin-top:.25rem">${favTag(m)}</div></div>`}
   </a></li>`;
 }
 function formStrip(matches) {
@@ -340,7 +340,7 @@ function viewMeDashboard(st, upcoming) {
     nextHtml = `<div class="eyebrow">${esc(next.team.name)} · ${fmtDate(next.date, true)} ${esc(next.time || "")} · ${isOwnSide(next, "home") ? "Heimspiel" : "Auswärts"}</div>
       <div class="versus"><div class="side">${esc(next.home)}</div><div class="vs">VS</div><div class="side">${esc(next.away)}</div></div>
       <div class="next"><div><div class="countdown grad">${days <= 0 ? "Heute" : days === 1 ? "Morgen" : `${days} Tage`}</div><div class="muted small">bis zum Spiel</div></div>
-      ${avg != null ? ring(avg, "Ø Chance", 96) : ""}</div>
+      ${avg != null ? ring(avg, "🔮 Ø Chance", 96) : ""}</div>
       <a class="btn" style="margin-top:.9rem;display:inline-block" href="#/spiel/${encodeURIComponent(next.id)}">Gegner-Check →</a>`;
   }
   return `<div class="bento" style="margin-bottom:1rem">
@@ -472,7 +472,7 @@ function viewMatch(id) {
   const ownHome = isOwnSide(m, "home");
   const teamLink = (name, own) => (own ? `<a href="#/mannschaft/${m.team.id}" style="color:inherit">${esc(name)}</a>` : `<a href="${oppHref(m)}" style="color:inherit">${esc(name)} ↗</a>`);
   const head = `<div class="card hero-mini reveal" style="margin-bottom:1rem;padding:1.5rem"><div class="streaks"></div><div class="muted small center">${esc(m.team.name)} · ${esc(m.team.league)} · ${fmtDate(m.date, true)} ${esc(m.time || "")}</div>
-    <div class="scoreline" style="margin-top:.6rem"><div class="team">${teamLink(m.home, ownHome)}</div><div class="score">${m.result ? m.result.join(" : ") : "– : –"}</div><div class="team">${teamLink(m.away, !ownHome)}</div></div>
+    <div class="scoreline" style="margin-top:.6rem"><div class="team">${teamLink(m.home, ownHome)}</div>${m.result ? `<div class="score">${m.result.join(" : ")}</div>` : `<div class="score upcoming"><span>VS</span><small>${untilText(m)}</small></div>`}<div class="team">${teamLink(m.away, !ownHome)}</div></div>
     ${m.status ? `<div class="center muted">${esc(m.status)}</div>` : ""}</div>`;
   if (r?.games?.length) {
     const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
@@ -488,7 +488,7 @@ function viewMatch(id) {
     }).join("")}</section>${predictionCard(m)}</div>`;
   }
   if (m.result) return head + `<div class="grid two"><div class="card empty">Für dieses Spiel liegt kein Spielbericht vor.</div>${predictionCard(m)}</div>`;
-  return head + `<div class="grid two">${predictionCard(m)}
+  return head + `<div class="grid two">${upcomingCard(m)}
     <section class="card reveal"><h2>Gegner-Check <a href="${oppHref(m)}">Mannschaft ansehen →</a></h2>${rosterTable(rosterOf(m.team.id, opponentOf(m)))}
       <div class="row" style="margin-top:.9rem"><button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Termin in Kalender</button></div></section></div>`;
 }
@@ -633,7 +633,82 @@ function outcome(probs) {
   return { win, draw, loss, exp: [exp, n - exp], n };
 }
 const avgTtr = (l) => { const k = l.filter((p) => p.ttr); return k.length ? k.reduce((a, p) => a + p.ttr, 0) / k.length : null; };
-const fill = (l) => { const a = avgTtr(l); return a == null ? null : l.map((p) => ({ ...p, ttr: p.ttr ?? a })); };
+const fill = (l) => { const a = avgTtr(l); return a == null ? null : l.map((p) => ({ ...p, est: p.ttr == null, ttr: p.ttr ?? a })); };
+
+// ------------------------------------------------------------------ Spekulieren (kommende Spiele)
+let spec = { id: null, own: null, opp: null, edit: false };
+const playerTtr = (p) => (S.club.players[p.id || nameKey(p.name)] && liveOf(p.id || nameKey(p.name))) ?? p.ttr ?? ttrIndex()[nameKey(p.name)] ?? null;
+function lineupPool(m, side) {
+  const list = side === "own" ? m.team.players : rosterOf(m.team.id, opponentOf(m));
+  return [...list].sort((a, b) => rankNum(a.rank) - rankNum(b.rank)).map((p) => ({ name: p.name, ttr: playerTtr(p) }));
+}
+// wahrscheinliche (oder selbst gewählte) Aufstellung → Paarungen mit Gewinnchancen
+function upcomingPlan(m, useSpec = true) {
+  const scheme = schemeOf(m.team);
+  const size = Math.max(...scheme.flatMap((l) => (/^\d-\d$/.test(l) ? l.split("-").map(Number) : [2 * +l.slice(1)])));
+  let own = likelyLineup(m.team.players, size), opp = likelyLineup(rosterOf(m.team.id, opponentOf(m)), size);
+  if (useSpec && spec.id === m.id) {
+    const pick = (names, pool) => names.map((n) => pool.find((x) => x.name === n)).filter(Boolean);
+    if (spec.own) own = pick(spec.own, lineupPool(m, "own"));
+    if (spec.opp) opp = pick(spec.opp, lineupPool(m, "opp"));
+  }
+  const ownHome = isOwnSide(m, "home");
+  const fo = fill(own), fp = fill(opp);
+  if (!fo?.length || !fp?.length) return null;
+  const home = ownHome ? fo : fp, away = ownHome ? fp : fo;
+  const at = (l, i) => l[Math.min(i, l.length - 1)];
+  const mean = (l) => l.reduce((a, x) => a + x.ttr, 0) / l.length;
+  const games = scheme.map((label) => {
+    let h, a;
+    if (/^\d-\d$/.test(label)) { const [x, y] = label.split("-").map((v) => +v - 1); h = [at(home, x)]; a = [at(away, y)]; }
+    else { const d = 2 * (+label.slice(1) - 1); h = [at(home, d), at(home, d + 1)]; a = [at(away, d), at(away, d + 1)]; }
+    return { label, h, a, p: winProb(mean(h), mean(a)) };
+  });
+  return { scheme, size, own, opp, ownHome, home, away, games, ...outcome(games.map((g) => g.p)) };
+}
+function upcomingCard(m) {
+  const plan = upcomingPlan(m);
+  if (!plan) return `<section class="card spec reveal"><h2>🔮 Prognose <span class="tag spec">Spekulation</span></h2><div class="muted">Für eine Prognose fehlen noch TTR-Werte der Spieler.</div></section>`;
+  const pc = (x) => Math.round(x * 100);
+  const ownHome = plan.ownHome;
+  const own = ownHome ? plan.win : plan.loss, opp = ownHome ? plan.loss : plan.win;
+  const ownName = ownHome ? m.home : m.away, oppName = opponentOf(m);
+  const expOwn = ownHome ? plan.exp[0] : plan.exp[1];
+  const editing = spec.id === m.id && spec.edit;
+  const edited = spec.id === m.id && (spec.own || spec.opp);
+  const nm = (x) => `${esc(x.name)} <span class="muted small num">${x.est ? "?" : Math.round(x.ttr)}</span>`;
+  const rows = plan.games.map((g) => {
+    const ch = ownHome ? g.p : 1 - g.p;
+    const mine = ownHome ? g.h : g.a, theirs = ownHome ? g.a : g.h;
+    return `<div class="sgame"><div class="label">${esc(g.label)}</div><div class="side">${mine.map(nm).join(" / ")}</div>
+      <div class="mid"><div class="sbar"><span style="width:${pc(ch)}%"></span></div><div class="small num ${ch >= .5 ? "fav" : ""}">${pc(ch)}%</div></div>
+      <div class="side away">${theirs.map(nm).join(" / ")}</div></div>`;
+  }).join("");
+  let editor = "";
+  if (editing) {
+    const pool = { own: lineupPool(m, "own"), opp: lineupPool(m, "opp") };
+    const sel = (side, i, cur) => `<select data-spec="${side}" data-pos="${i}">${pool[side].map((x) => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.name)}${x.ttr ? " · " + Math.round(x.ttr) : ""}</option>`).join("")}</select>`;
+    const col = (side, list, title) => `<div><div class="eyebrow">${esc(title)}</div>${list.map((x, i) => `<label class="spec-pos"><span>${i + 1}</span>${sel(side, i, x.name)}</label>`).join("")}</div>`;
+    editor = `<div class="grid two spec-edit">${col("own", plan.own, ownName)}${col("opp", plan.opp, oppName)}</div>`;
+  }
+  return `<section class="card spec reveal">
+    <h2>🔮 Prognose <span class="tag spec">nur Spekulation</span></h2>
+    <p class="small muted" style="margin:.1rem 0 .9rem">Noch nicht gespielt. So <em>könnte</em> es ausgehen – berechnet aus den TTR-Werten der ${edited ? "<strong>von dir gewählten</strong>" : "wahrscheinlichen"} Aufstellung.</p>
+    <div class="spread"><div><div class="eyebrow">${esc(ownName)}</div><div class="spec-num">${pc(own)}%</div></div>
+      <div class="center"><div class="eyebrow">Unentsch.</div><div class="spec-num small-num">${pc(plan.draw)}%</div></div>
+      <div style="text-align:right"><div class="eyebrow">${esc(oppName)}</div><div class="spec-num">${pc(opp)}%</div></div></div>
+    <div class="tri spec"><span style="width:${pc(own)}%" class="w"></span><span style="width:${pc(plan.draw)}%" class="d"></span><span style="width:${pc(opp)}%" class="l"></span></div>
+    <p class="small muted" style="margin:.6rem 0 0">Am wahrscheinlichsten: etwa <strong>${Math.round(expOwn)} : ${plan.n - Math.round(expOwn)}</strong> Spiele${Math.abs(own - opp) < .12 ? " – sehr knapp!" : ""}</p>
+    <h3 class="spec-h">Wer spielt wahrscheinlich gegen wen?</h3>
+    <div class="sgame head"><div></div><div class="side">${esc(ownName)}</div><div class="mid small">Chance</div><div class="side away">${esc(oppName)}</div></div>
+    ${rows}
+    <p class="small muted">„?“ = kein TTR bekannt, dafür wird der Durchschnitt der Mannschaft genommen.</p>
+    <div class="row" style="margin-top:.6rem"><button class="btn primary" data-action="spec-toggle" data-id="${esc(m.id)}">${editing ? "✓ Fertig" : "✏️ Selbst spekulieren"}</button>
+      ${edited ? `<button class="btn ghost" data-action="spec-reset" data-id="${esc(m.id)}">↺ Wahrscheinliche Aufstellung</button>` : ""}</div>
+    ${editing ? `<p class="small muted" style="margin-top:.8rem">Wähle für jede Position aus, wer spielt – die Chancen rechnen sich sofort neu.</p>` : ""}
+    ${editor}
+  </section>`;
+}
 
 // Prognose aus Sicht der Heimmannschaft. Gespielt: mit den Spielern aus dem Spielbericht.
 function predict(m) {
@@ -656,18 +731,8 @@ function predict(m) {
       away = uniq(r.games.filter((g) => g.away.length === 1).flatMap((g) => g.away.map(look)));
     }
   } else if (!m.result) {
-    const scheme = schemeOf(m.team);
-    const size = Math.max(...scheme.flatMap((l) => (/^\d-\d$/.test(l) ? l.split("-").map(Number) : [2 * +l.slice(1)])));
-    const own = likelyLineup(m.team.players, size), opp = likelyLineup(rosterOf(m.team.id, opponentOf(m)), size);
-    const ownHome = isOwnSide(m, "home");
-    home = fill(ownHome ? own : opp); away = fill(ownHome ? opp : own);
-    if (home && away && home.length && away.length) {
-      const at = (l, i) => l[Math.min(i, l.length - 1)].ttr;
-      pairs = scheme.map((l) => {
-        if (/^\d-\d$/.test(l)) { const [h, a] = l.split("-").map((x) => +x - 1); return [[at(home, h)], [at(away, a)]]; }
-        const d = 2 * (+l.slice(1) - 1); return [[at(home, d), at(home, d + 1)], [at(away, d), at(away, d + 1)]];
-      });
-    }
+    const plan = upcomingPlan(m, false);
+    if (plan) { home = plan.home; away = plan.away; pairs = plan.games.map((g) => [g.h.map((x) => x.ttr), g.a.map((x) => x.ttr)]); }
   }
   if (pairs.length) {
     const mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
@@ -700,7 +765,7 @@ function predictionCard(m) {
     verdict = `<p style="margin:.9rem 0 0">Favorit: <strong>${esc(p.own >= p.opp ? ownName : opponentOf(m))}</strong>${Math.abs(p.own - p.opp) < .12 ? " – aber sehr knapp!" : ""}</p>`;
   }
   const lineup = (l) => (l || []).map((x) => `<div class="spread small"><span>${esc(x.name)}</span><span class="muted num">${x.ttr ? Math.round(x.ttr) : "–"}</span></div>`).join("");
-  return `<section class="card reveal"><h2>${m.result ? "Theorie gegen Realität" : "Prognose"} <span class="muted small">${p.basedOn === "report" ? "mit echter Aufstellung" : "mit wahrscheinlicher Aufstellung"}</span></h2>
+  return `<section class="card reveal"><h2>${m.result ? "Theorie gegen Realität" : "🔮 Prognose"} <span class="muted small">${p.basedOn === "report" ? "Rückblick mit echter Aufstellung" : "Spekulation"}</span></h2>
     <div class="spread"><div><div class="eyebrow">${esc(ownName)}</div><div class="countdown grad" data-count="${pc(p.own)}" data-suffix="%">${pc(p.own)}%</div></div>
       <div class="center"><div class="eyebrow">Unentschieden</div><div style="font-size:1.4rem;font-weight:800">${pc(p.draw)}%</div></div>
       <div style="text-align:right"><div class="eyebrow">${esc(opponentOf(m))}</div><div class="countdown" data-count="${pc(p.opp)}" data-suffix="%">${pc(p.opp)}%</div></div></div>
@@ -714,7 +779,12 @@ function predictionCard(m) {
       <div class="grid two" style="margin-top:.5rem;gap:1.5rem"><div><div class="eyebrow">${esc(ownName)}</div>${lineup(p.ownLineup)}</div><div><div class="eyebrow">${esc(opponentOf(m))}</div>${lineup(p.oppLineup)}</div></div></details>
   </section>`;
 }
-const favTag = (m) => { const p = !m.result && ownPrediction(m); return p ? `<span class="tag ${p.own > p.opp ? "upset" : ""}">${Math.round(p.own * 100)}% Sieg</span>` : ""; };
+const favTag = (m) => { const p = !m.result && ownPrediction(m); return p ? `<span class="tag spec ${p.own > p.opp ? "good" : ""}" title="Prognose – noch nicht gespielt">🔮 ${Math.round(p.own * 100)}%</span>` : ""; };
+function untilText(m) {
+  if (!m.date) return "noch nicht gespielt";
+  const d = Math.round((parseDate(m.date) - parseDate(today())) / 864e5);
+  return d < 0 ? "Ergebnis fehlt noch" : d === 0 ? "heute" : d === 1 ? "morgen" : `in ${d} Tagen`;
+}
 const oppHref = (m) => `#/gegner/${m.team.id}/${encodeURIComponent(opponentOf(m))}`;
 
 const notFound = () => `<div class="card empty">Nicht gefunden. <a href="#/">Zur Startseite</a></div>`;
@@ -769,7 +839,15 @@ function render() {
 window.addEventListener("hashchange", render);
 
 app.addEventListener("input", (e) => { if (location.hash.startsWith("#/rechner")) calcUpdate(); });
-app.addEventListener("change", (e) => { if (location.hash.startsWith("#/rechner")) calcUpdate(); });
+app.addEventListener("change", (e) => {
+  if (location.hash.startsWith("#/rechner")) calcUpdate();
+  const sel = e.target.closest("select[data-spec]");
+  if (sel) {
+    const side = sel.dataset.spec;
+    spec[side] = [...app.querySelectorAll(`select[data-spec="${side}"]`)].map((x) => x.value);
+    render();
+  }
+});
 app.addEventListener("click", (e) => {
   const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],tr[data-href]");
   if (!t) return;
@@ -782,6 +860,8 @@ app.addEventListener("click", (e) => {
   if (a === "set-me") setMe(t.dataset.id);
   if (a === "ics") { const tm = team(t.dataset.team); downloadIcs(tm.matches, tm.name); }
   if (a === "ics-one") downloadIcs(allMatches().filter((m) => m.id === t.dataset.id), "Spiel");
+  if (a === "spec-toggle") { if (spec.id !== t.dataset.id) spec = { id: t.dataset.id, own: null, opp: null, edit: false }; spec.edit = !spec.edit; return render(); }
+  if (a === "spec-reset") { spec.own = spec.opp = null; return render(); }
   if (a === "c-add") { $("#c-rows").insertAdjacentHTML("beforeend", calcRow()); calcUpdate(); }
   if (a === "c-del") { t.closest("tr").remove(); calcUpdate(); }
 });

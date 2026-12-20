@@ -778,6 +778,23 @@ def run(cfg, dry_run=False):
             team["league"] = norm((group.find("h1") or group.find("h2") or group).get_text(" ", strip=True))[:80]
 
         matches = parse_meetings(portrait)
+        # Gesamtspielplan der Gruppe: enthält auch die Termine der Rückrunde
+        if group_href:
+            full_url = CT + "groupPage?" + urllib.parse.urlencode({
+                "displayTyp": "gesamt", "displayDetail": "meetings",
+                "championship": query_param(f.absolute(group_href), "championship"),
+                "group": query_param(f.absolute(group_href), "group")})
+            try:
+                full = [m for m in parse_meetings(f.get(full_url)) if team_full in (m["home"], m["away"])]
+            except RuntimeError as e:
+                full = []
+                print("  Gesamtspielplan übersprungen:", e)
+            known_keys = {(m["home"], m["away"], m["date"]) for m in matches}
+            pairs = {(m["home"], m["away"]) for m in matches if m["result"]}
+            for m in full:
+                if (m["home"], m["away"], m["date"]) in known_keys or (m["home"], m["away"]) in pairs:
+                    continue
+                matches.append(m)
         if not matches and group:
             matches = [m for m in parse_meetings(group) if team_full in (m["home"], m["away"])]
         for m in matches:

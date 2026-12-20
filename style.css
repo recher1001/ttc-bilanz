@@ -351,3 +351,31 @@ dialog::backdrop { background: rgba(3, 6, 12, .6); backdrop-filter: blur(6px); }
 @media (min-width: 700px) and (max-width: 900px) { .grid.two { grid-template-columns: 1fr; } }
 /* Touch-Geräte: größere Tippflächen, kein Kipp-Effekt nötig */
 @media (hover: none) { .btn, .seg button, .chip { min-height: 42px; } .match { padding: .8rem .4rem; } }
+
+/* ---------- Prognosen: klar als Spekulation erkennbar ---------- */
+.card.spec { border: 1.5px dashed color-mix(in srgb, var(--muted) 60%, transparent);
+  background: repeating-linear-gradient(135deg, transparent 0 16px, color-mix(in srgb, var(--text) 2.5%, transparent) 16px 32px), var(--card); }
+.card.spec > h2 { align-items: center; }
+.tag.spec { background: transparent; border: 1px dashed color-mix(in srgb, var(--muted) 75%, transparent); color: var(--muted); font-weight: 700; }
+.tag.spec.good { color: var(--text); border-color: color-mix(in srgb, var(--club-accent) 70%, transparent); }
+.spec-num { font-size: 2rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; color: var(--text); opacity: .9; font-style: italic; }
+.spec-num.small-num { font-size: 1.25rem; }
+.tri.spec span { animation: none; }
+.tri.spec .w { background: repeating-linear-gradient(135deg, var(--club) 0 6px, color-mix(in srgb, var(--club) 55%, transparent) 6px 12px); }
+.tri.spec .l { background: repeating-linear-gradient(135deg, #3a3644 0 6px, #2a2732 6px 12px); }
+.spec-h { font-size: .95rem; margin: 1.2rem 0 .3rem; }
+.sgame { display: grid; grid-template-columns: 2.4rem 1fr 5.5rem 1fr; gap: .6rem; align-items: center; padding: .55rem 0; border-bottom: 1px dashed var(--line2); font-size: .92rem; }
+.sgame.head { font-size: .72rem; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding-top: 0; }
+.sgame .label { font-size: .72rem; color: var(--muted); font-weight: 800; }
+.sgame .side { min-width: 0; overflow-wrap: anywhere; } .sgame .side.away { text-align: right; }
+.sgame .mid { text-align: center; }
+.sgame .fav { color: var(--text); font-weight: 800; }
+.sbar { height: 6px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--muted) 30%, transparent); }
+.sbar span { display: block; height: 100%; background: repeating-linear-gradient(135deg, var(--club) 0 5px, color-mix(in srgb, var(--club) 55%, transparent) 5px 10px); }
+.spec-edit { margin-top: .8rem; gap: 1rem; }
+.spec-pos { display: grid; grid-template-columns: 1.6rem 1fr; gap: .5rem; align-items: center; margin: .35rem 0; font-size: .85rem; color: var(--muted); }
+.spec-pos select { width: 100%; min-width: 0; padding: .45rem .5rem; border-radius: 9px; border: 1px solid var(--line2); background: var(--card-solid); color: var(--text); font: inherit; font-size: .88rem; }
+.scoreline .score.upcoming { display: grid; gap: .35rem; font-size: clamp(1.6rem, 5vw, 2.4rem); color: var(--muted); letter-spacing: .02em; }
+.scoreline .score.upcoming small { font-size: .78rem; font-weight: 700; letter-spacing: 0; padding: .2rem .6rem; border-radius: 99px; border: 1px dashed var(--line2); }
+.pill.open.upcoming { font-size: .72rem; min-width: 0; white-space: nowrap; }
+@media (max-width: 520px) { .sgame { grid-template-columns: 2rem 1fr 4rem 1fr; gap: .4rem; font-size: .84rem; } }
