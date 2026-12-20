@@ -514,7 +514,7 @@ def parse_ttr_lists(soup):
                 continue
             e = out.setdefault(name_key(name), {})
             if not to_int(cell(r, q_c)["plain"] if q_c is not None else "") and len(TTR_MISSING) < 12:
-                TTR_MISSING.append(" | ".join(c["plain"] for c in r)[:160] + "  || Kopf: " + " | ".join(h)[:120])
+                TTR_MISSING.append(" | ".join(f"{i}:{c['plain']}" for i, c in enumerate(r))[:220] + f"  || q_c={q_c} Kopf: " + " | ".join(f"{i}:{x}" for i, x in enumerate(h))[:200])
             if q_c is not None and to_int(cell(r, q_c)["plain"]):
                 e["q"] = to_int(cell(r, q_c)["plain"])
             if now_c is not None and to_int(cell(r, now_c)["plain"]):
@@ -929,8 +929,10 @@ def run(cfg, dry_run=False):
         return out
 
     own_id = query_param(club_url, "club") if "clubInfoDisplay" in club_url else None
-    if own_id and "--fresh-own" in sys.argv or os.environ.get("TTC_FRESH_OWN"):
-        ttr_cache["clubs"].pop(own_id, None)
+    own_entry = ttr_cache["clubs"].get(own_id) if own_id else None
+    if own_entry and sum(1 for v in own_entry["ttr"].values() if not v) > 3 \
+            and now - dt.datetime.fromisoformat(own_entry["fetched"]) > dt.timedelta(hours=1):
+        ttr_cache["clubs"].pop(own_id, None)  # Lücken: Meldung stündlich neu prüfen
     ttr = club_ttr(own_id, 1) if own_id else {}
     for line in TTR_MISSING:
         print("  ohne Q-TTR:", line, flush=True)
