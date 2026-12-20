@@ -149,9 +149,28 @@ class Fetcher:
         self._last = time.time()
         self.count += 1
         html = raw.decode(charset, "replace")
+        self.last_html = html
+        if os.environ.get("TTC_DEBUG"):
+            dump(url, html)
         if "Access Denied" in html[:500] or "/verify?" in html[:2000]:
             raise Blocked(f"Zugriff verweigert für {url}")
         return BeautifulSoup(html, "html.parser")
+
+
+_dumped = {}
+
+
+def dump(url: str, html: str):
+    """Zur Fehlersuche: von jeder Seitenart die erste Seite in data/debug speichern."""
+    kind = re.search(r"/wa/(\w+)", url)
+    kind = kind.group(1) if kind else re.sub(r"\W+", "_", urllib.parse.urlparse(url).path)[-40:]
+    n = _dumped.get(kind, 0)
+    if n >= 2:
+        return
+    _dumped[kind] = n + 1
+    d = DATA / "debug"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{kind}-{n}.html").write_text(f"<!-- {url} -->\n" + html, "utf-8")
 
 
 # ---------------------------------------------------------------- Anmeldung bei click-TT

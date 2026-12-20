@@ -24,6 +24,7 @@ jobs:
       - run: pip install -r updater/requirements.txt
       - run: python updater/update.py
         env:
+          TTC_DEBUG: "1"
           CLICKTT_USER: ${{ secrets.CLICKTT_USER }}
           CLICKTT_PASSWORD: ${{ secrets.CLICKTT_PASSWORD }}
       - name: Änderungen speichern
