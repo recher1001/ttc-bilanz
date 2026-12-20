@@ -569,6 +569,47 @@ function viewDates(params) {
       <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam: true })).join("")}</ul></section>`).join("") || `<div class="card empty">Keine Spiele.</div>`}`;
 }
 
+// ------------------------------------------------------------------ Halle: wann ist bei uns ein Heimspiel?
+let hallPast = false;
+const HALL_HOURS = 3; // ungefähre Dauer eines Punktspiels
+function hallSlot(m) {
+  const s = parseDate(m.date, m.time || "19:30"), e = new Date(s.getTime() + HALL_HOURS * 3600e3);
+  const hm = (d) => d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return { s, e, text: m.time ? `${hm(s)} – ca. ${hm(e)} Uhr` : "Uhrzeit offen" };
+}
+function viewHall() {
+  const now = today();
+  const home = allMatches().filter((m) => isOwnSide(m, "home") && m.date)
+    .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+  const list = hallPast ? home.filter((m) => m.date < now).reverse() : home.filter((m) => m.date >= now);
+  const byDay = {};
+  for (const m of list) (byDay[m.date] ??= []).push(m);
+  const next = home.find((m) => m.date >= now);
+  const rel = (d) => { const n = Math.round((parseDate(d) - parseDate(now)) / 864e5); return n === 0 ? "Heute" : n === 1 ? "Morgen" : n > 1 && n < 7 ? `in ${n} Tagen` : ""; };
+  const dayCard = ([day, ms]) => {
+    const slots = ms.map(hallSlot);
+    const clash = slots.some((a, i) => slots.some((b, j) => i < j && a.s < b.e && b.s < a.e));
+    const d = parseDate(day);
+    return `<section class="card hall-day ${rel(day) === "Heute" ? "today" : ""}">
+      <div class="hall-date"><div class="wd">${d.toLocaleDateString("de-DE", { weekday: "long" })}</div><div class="dm">${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}</div>
+        ${rel(day) ? `<span class="tag hot">${rel(day)}</span>` : ""}${clash ? `<span class="tag">⚠ ${ms.length} Spiele gleichzeitig</span>` : ms.length > 1 ? `<span class="tag">${ms.length} Spiele</span>` : ""}</div>
+      <div class="hall-slots">${ms.map((m, i) => `<a class="hall-slot" href="#/spiel/${encodeURIComponent(m.id)}">
+          <div class="time">${slots[i].text}</div>
+          <div class="who"><strong>${esc(m.team.name)}</strong><span class="muted small">gegen ${esc(m.away)}</span></div>
+          ${m.result ? pill(m.result, ownResult(m).kind) : `<span class="more">Details →</span>`}</a>`).join("")}</div>
+    </section>`;
+  };
+  return `<h1>Hallenbelegung</h1>
+    <p class="muted" style="margin-top:-.4rem">Wann bei uns in der Halle (Hanselmannstraße 45) ein Heimspiel ist – dann besser nicht zum Training planen. Antippen für Details.</p>
+    ${next ? `<section class="card hall-next reveal"><div class="eyebrow">Nächstes Mal belegt</div>
+      <div class="big">${parseDate(next.date).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })} · ${hallSlot(next).text}</div>
+      <div>${esc(next.team.name)} gegen ${esc(next.away)}${rel(next.date) ? ` · <strong>${rel(next.date)}</strong>` : ""}</div></section>` : ""}
+    <div class="row" style="justify-content:space-between;margin:1rem 0">
+      <div class="seg"><button data-action="hall-future" class="${hallPast ? "" : "active"}">Kommend</button><button data-action="hall-past" class="${hallPast ? "active" : ""}">Vergangen</button></div>
+      ${!hallPast && list.length ? `<button class="btn" data-action="ics-hall">📅 In Kalender übernehmen</button>` : ""}</div>
+    ${Object.entries(byDay).map(dayCard).join("") || `<div class="card empty">${hallPast ? "Noch keine Heimspiele." : "Gerade keine Heimspiele eingetragen – die Halle ist frei."}</div>`}`;
+}
+
 function viewCalc() {
   const me = S.me && S.club.players[S.me];
   return `<h1>TTR-Rechner</h1><p class="muted">Berechnet Gewinnwahrscheinlichkeit und ungefähre Q-TTR-Änderung nach der offiziellen Formel (Änderungskonstante 16 + Zuschläge).</p>
@@ -612,7 +653,8 @@ function schemeOf(t) {
   const ok = labels.filter((l) => /^D\d$/i.test(l) || /^\d-\d$/.test(l));
   return ok.length >= 4 ? ok : DEFAULT_SCHEME;
 }
-const rankNum = (r) => { const m = String(r || "").match(/(\d+)\s*$/); return m ? +m[1] : 99; };
+// Position "1.2" = Mannschaft 1, Platz 2 → 102; Ersatz aus "2.2" kommt erst nach allen Stammspielern
+const rankNum = (r) => { const t = String(r || ""); const m = t.match(/(\d+)\.(\d+)/); if (m) return +m[1] * 100 + +m[2]; const n = t.match(/(\d+)\s*$/); return n ? +n[1] : 9999; };
 // wahrscheinliche Aufstellung: nach Position, bevorzugt Spieler mit Einsätzen
 function likelyLineup(players, size) {
   const sorted = [...players].sort((a, b) => rankNum(a.rank) - rankNum(b.rank));
@@ -694,7 +736,7 @@ function upcomingCard(m) {
   return `<section class="card spec reveal">
     <h2>🔮 Prognose <span class="tag spec">nur Spekulation</span></h2>
     <p class="small muted" style="margin:.1rem 0 .9rem">Noch nicht gespielt. So <em>könnte</em> es ausgehen – berechnet aus den TTR-Werten der ${edited ? "<strong>von dir gewählten</strong>" : "wahrscheinlichen"} Aufstellung.</p>
-    <div class="spread"><div><div class="eyebrow">${esc(ownName)}</div><div class="spec-num">${pc(own)}%</div></div>
+    <div class="spec-top"><div><div class="eyebrow">${esc(ownName)}</div><div class="spec-num">${pc(own)}%</div></div>
       <div class="center"><div class="eyebrow">Unentsch.</div><div class="spec-num small-num">${pc(plan.draw)}%</div></div>
       <div style="text-align:right"><div class="eyebrow">${esc(oppName)}</div><div class="spec-num">${pc(opp)}%</div></div></div>
     <div class="tri spec"><span style="width:${pc(own)}%" class="w"></span><span style="width:${pc(plan.draw)}%" class="d"></span><span style="width:${pc(opp)}%" class="l"></span></div>
@@ -812,7 +854,7 @@ function render() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const view = {
     "": () => viewHome(), mannschaften: viewTeams, mannschaft: () => viewTeam(parts[1], params.get("tab")),
-    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), rechner: viewCalc,
+    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), halle: viewHall, rechner: viewCalc,
   }[parts[0] || ""] || notFound;
   const y = render.lastPath === path ? scrollY : 0;
   const changed = render.lastPath !== path;
@@ -860,6 +902,8 @@ app.addEventListener("click", (e) => {
   if (a === "set-me") setMe(t.dataset.id);
   if (a === "ics") { const tm = team(t.dataset.team); downloadIcs(tm.matches, tm.name); }
   if (a === "ics-one") downloadIcs(allMatches().filter((m) => m.id === t.dataset.id), "Spiel");
+  if (a === "hall-future" || a === "hall-past") { hallPast = a === "hall-past"; return render(); }
+  if (a === "ics-hall") return downloadIcs(allMatches().filter((m) => isOwnSide(m, "home") && m.date >= today()), "Hallenbelegung");
   if (a === "spec-toggle") { if (spec.id !== t.dataset.id) spec = { id: t.dataset.id, own: null, opp: null, edit: false }; spec.edit = !spec.edit; return render(); }
   if (a === "spec-reset") { spec.own = spec.opp = null; return render(); }
   if (a === "c-add") { $("#c-rows").insertAdjacentHTML("beforeend", calcRow()); calcUpdate(); }
