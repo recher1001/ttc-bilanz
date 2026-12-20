@@ -1113,6 +1113,9 @@ $("#theme-button").addEventListener("click", () => {
 
 // ------------------------------------------------------------------ Suche
 const search = $("#search"), results = $("#search-results");
+// kurzer Platzhalter auf dem Handy, damit nichts abgeschnitten wird
+const setPlaceholder = () => { search.placeholder = innerWidth < 600 ? "Suchen …" : "Spieler oder Mannschaft suchen"; };
+setPlaceholder(); addEventListener("resize", setPlaceholder);
 search.addEventListener("input", () => {
   const q = nameKey(search.value);
   if (!q) return (results.hidden = true);
