@@ -927,17 +927,48 @@ def update_venues(f, out_teams, now, dry_run):
             break
         budget -= 1
         try:
-            cache[cid] = {"fetched": now.isoformat(timespec="seconds"), "list": parse_club_venues(f.get(CT + f"clubInfoDisplay?club={cid}"))}
+            new = parse_club_venues(f.get(CT + f"clubInfoDisplay?club={cid}"))
+            for n, v in new.items():  # Koordinaten behalten, wenn die Adresse gleich bleibt
+                o = (e or {}).get("list", {}).get(n)
+                if o and o.get("addr") == v["addr"] and "lat" in o:
+                    v["lat"], v["lon"] = o["lat"], o.get("lon")
+            cache[cid] = {"fetched": now.isoformat(timespec="seconds"), "list": new}
         except Blocked:
             raise
         except Exception as ex:
             print("  Spiellokal", cid, ex)
+    # Koordinaten für die Mini-Karten (OpenStreetMap Nominatim, höchstens 1 Anfrage pro Sekunde, Ergebnis bleibt gespeichert)
+    geo_budget = 40
+    for cid in sorted(need):
+        for n, v in (cache.get(cid, {}).get("list") or {}).items():
+            if geo_budget <= 0 or not v.get("addr"):
+                continue
+            if "lat" in v and (v["lat"] is not None or (v.get("geoTry") or "") > (now - dt.timedelta(days=14)).isoformat()):
+                continue
+            geo_budget -= 1
+            v["lat"] = v["lon"] = None
+            v["geoTry"] = now.isoformat(timespec="seconds")
+            for q in (v["addr"], f"{v['name']}, {v['addr']}" if v.get("name") else None):
+                if not q:
+                    continue
+                try:
+                    time.sleep(1.2)
+                    req = urllib.request.Request("https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+                        {"format": "json", "limit": 1, "countrycodes": "de", "q": q}), headers={"User-Agent": "ttc-bilanz-vereinsseite/1.0", "Accept-Language": "de"})
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        hits = json.loads(r.read().decode("utf-8"))
+                    if hits:
+                        v["lat"], v["lon"] = round(float(hits[0]["lat"]), 6), round(float(hits[0]["lon"]), 6)
+                        break
+                except Exception as ex:
+                    print("  Geocoding", q[:40], ex)
+                    break
     if not dry_run:
         path.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")), "utf-8")
     out = {}
     for cid in need:
         for n, v in (cache.get(cid, {}).get("list") or {}).items():
-            out[f"{cid}:{n}"] = v
+            out[f"{cid}:{n}"] = {k: x for k, x in v.items() if k != "geoTry"}
     print(f"• Spiellokale: {len(out)} Hallen von {len(need)} Vereinen ({60 - budget} neu geladen)", flush=True)
     return out
 
