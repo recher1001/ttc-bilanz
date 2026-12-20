@@ -389,7 +389,7 @@ function viewHome() {
           <div><b data-count="${recent.length}">${recent.length}</b><span>Spiele gespielt</span></div>
         </div>`}
       </div>
-      ${st ? "" : `<canvas class="rally" aria-hidden="true"></canvas>`}
+      <canvas class="rally" aria-hidden="true"></canvas>
     </section>
     ${ticker ? `<div class="ticker reveal"><div class="ticker-track">${ticker}${ticker}</div></div>` : ""}`;
   if (st) html += viewMeDashboard(st, upcoming);
@@ -1200,10 +1200,8 @@ function render() {
     }
     enhance(app, { instant: !changed });
     if (changed) { app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter"); clearTimeout(render.et); render.et = setTimeout(() => app.classList.remove("enter"), 1800); }
-    if (!render.scrambled && $(".hero h1", app)) { render.scrambled = true; setTimeout(() => scramble($(".hero h1", app)), 120); }
     scrollTo(0, changed ? 0 : y);
   };
-  if (render.lastPath !== undefined && changed) wipe();
   if (render.lastPath !== undefined && changed && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(swap);
   else swap();
   render.lastPath = path;

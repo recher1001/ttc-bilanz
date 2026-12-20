@@ -13,6 +13,24 @@ export function rally(canvas) {
   const shots = [];
   const newShot = (from) => ({ from, x0: (Math.random() - .5) * .8, x1: (Math.random() - .5) * .85, h: .16 + Math.random() * .1, dur: 820 + Math.random() * 380 });
   shots.push(newShot(0));
+  const pad = [{ x: 0, swing: 0 }, { x: 0, swing: 0 }];
+  let hits = 0;
+  const paddle = (end) => {
+    const P = pad[end];
+    const [px, py, ps] = proj(P.x, end ? 1.1 : -.1, .14);
+    const k = ps * (W < 420 ? .85 : 1);
+    ctx.save(); ctx.translate(px, py);
+    ctx.rotate((end ? .42 : -.42) + (end ? -1 : 1) * P.swing * .9);
+    ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 10 * k; ctx.shadowOffsetY = 4 * k;
+    ctx.fillStyle = "#c8915a"; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-3.2 * k, 16 * k, 6.4 * k, 17 * k, 2.5 * k) : ctx.rect(-3.2 * k, 16 * k, 6.4 * k, 17 * k); ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = end ? "#2a2018" : "#8a8494"; ctx.beginPath(); ctx.ellipse(0, 0, 19 * k, 21 * k, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = end ? accent : "#17161d"; ctx.beginPath(); ctx.ellipse(0, 0, 17.5 * k, 19.5 * k, 0, 0, Math.PI * 2); ctx.fill();
+    const sh = ctx.createLinearGradient(-15 * k, -18 * k, 12 * k, 16 * k);
+    sh.addColorStop(0, "rgba(255,255,255,.28)"); sh.addColorStop(.5, "rgba(255,255,255,0)");
+    ctx.fillStyle = sh; ctx.beginPath(); ctx.ellipse(0, 0, 17.5 * k, 19.5 * k, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  };
   const resize = () => {
     dpr = Math.min(devicePixelRatio || 1, 2);
     const r = canvas.getBoundingClientRect(); W = r.width; H = r.height;
@@ -22,7 +40,7 @@ export function rally(canvas) {
   const proj = (x, z, y = 0) => {
     const s = .42 + z * .58;
     const top = H * .2, bottom = H * .92;
-    const sy = top + (bottom - top) * (z ** 1.15);
+    const sy = top + (bottom - top) * Math.sign(z) * Math.abs(z) ** 1.15;
     const tw = Math.min(W * .78, H * 1.25);
     return [W / 2 + x * tw * s / 2, sy - y * H * 1.1 * s, s];
   };
@@ -55,7 +73,14 @@ export function rally(canvas) {
     // Ball
     let s = shots[0];
     let p = Math.max(0, (now - t0) / s.dur);
-    if (p >= 1) { t0 = now; shots[0] = s = newShot(1 - s.from); p = 0; }
+    if (p >= 1) { t0 = now; shots[0] = s = newShot(1 - s.from); p = 0; pad[s.from].swing = 1; hits++; }
+    for (const end of [0, 1]) {
+      const incoming = end !== s.from;
+      const tx = incoming ? s.x1 * (p > .35 ? 1 : .4) : p < .25 ? s.x0 : 0;
+      pad[end].x += (tx - pad[end].x) * (incoming ? .09 : .04);
+      pad[end].swing *= .88;
+    }
+    paddle(0);
     const zA = s.from ? .97 : .03, zB = s.from ? .03 : .97;
     const bounce = .72;
     const z = zA + (zB - zA) * p, x = s.x0 + (s.x1 - s.x0) * p;
@@ -80,16 +105,8 @@ export function rally(canvas) {
     const bg = ctx.createRadialGradient(bx - r * .35, by - r * .35, r * .1, bx, by, r);
     bg.addColorStop(0, "#ffffff"); bg.addColorStop(.55, "#f3eef2"); bg.addColorStop(1, "#b9aebb");
     ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
-    // Schläger an den Enden
-    for (const end of [0, 1]) {
-      const active = (end === 1) === (s.from === 1) ? Math.max(0, 1 - p * 3) : Math.max(0, (p - .85) * 6);
-      const [px, py, ps] = proj(end === s.from ? s.x0 : s.x1, end ? 1.06 : -.06, .1);
-      ctx.save(); ctx.translate(px, py); ctx.rotate(end ? .5 : -.5);
-      ctx.fillStyle = end ? accent : "#1b1a22"; ctx.globalAlpha = .55 + active * .45;
-      ctx.beginPath(); ctx.ellipse(0, 0, 15 * ps, 17 * ps, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#e9c08a"; ctx.fillRect(-3 * ps, 14 * ps, 6 * ps, 14 * ps);
-      ctx.restore();
-    }
+    paddle(1);
+    if (hits > 2) { ctx.font = `600 ${W < 420 ? 10 : 11}px "Chakra Petch", system-ui`; ctx.fillStyle = "rgba(255,255,255,.45)"; ctx.textAlign = "right"; ctx.fillText(`BALLWECHSEL ${hits}`, W - 12, H - 10); }
     if (!reduced && canvas.isConnected) raf = requestAnimationFrame(draw);
   };
   resize();
@@ -141,7 +158,7 @@ const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
 export function reveal(root = document, instant = false) {
   let i = 0;
   for (const el of root.querySelectorAll(".reveal")) {
-    el.style.setProperty("--d", `${Math.min(i++, 10) * 70}ms`);
+    el.style.setProperty("--d", `${Math.min(i++, 6) * 40}ms`);
     io && !reduced && !instant ? io.observe(el) : el.classList.add("in");
   }
 }
@@ -243,7 +260,7 @@ export function wipe() {
 const bootStart = performance.now();
 export function bootDone() {
   const b = document.getElementById("boot"); if (!b || b.classList.contains("done")) return;
-  setTimeout(() => { b.classList.add("done"); setTimeout(() => b.remove(), 600); }, Math.max(0, 650 - (performance.now() - bootStart)));
+  setTimeout(() => { b.classList.add("done"); setTimeout(() => b.remove(), 350); }, 0);
 }
 
 // Titel: Buchstaben „entschlüsseln“ sich wie in einem Spiel, danach kurzer Glitch
