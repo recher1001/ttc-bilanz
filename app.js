@@ -345,8 +345,8 @@ function viewHome() {
   const myUpcoming = myTeams ? upcoming.filter((m) => myTeams.includes(m.team.id)) : upcoming;
   const myTitle = myTeams ? myTeams.map((id) => team(id)?.name).filter(Boolean).join(" & ") : "";
   html += `<div class="grid">
-    <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open"}">alle</a></h2><ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
-    <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
+    <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open&t=all"}">alle</a></h2><ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
+    <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done&t=all">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
   </div>
   <h2 class="section-title">Mannschaften</h2>${teamCards()}`;
   return html;
@@ -401,18 +401,27 @@ function viewTeams() {
 }
 
 let teamTab = "tabelle";
+const planFilter = {};
 function viewTeam(id, tab) {
   const t = team(id);
   if (!t) return notFound();
-  teamTab = tab || teamTab;
+  if (tab && viewTeam.q !== location.hash) { viewTeam.q = location.hash; teamTab = tab; }
   const own = t.table?.find((r) => r.own);
   const played = t.matches.filter((m) => m.result && !m.cup);
   const w = played.filter((m) => ownResult(m).kind === "win").length, l = played.filter((m) => ownResult(m).kind === "loss").length;
   const tabs = [["tabelle", "Tabelle"], ["spielplan", "Spielplan"], ["bilanzen", "Bilanzen"], ["gegner", "Gegner"]];
   let body = "";
   if (teamTab === "tabelle") body = leagueTable(t);
-  if (teamTab === "spielplan") body = `<div class="term-bar"><span class="muted small">${t.matches.filter((m) => !m.result).length} Spiele noch offen${t.matches.some((m) => m.cup) ? " · inkl. 🏆 Pokal" : ""}</span><button class="btn primary" data-action="ics" data-team="${t.id}">📅 Alle kommenden Spiele in den Kalender</button></div>
-    <ul class="match-list">${t.matches.map((m) => matchRow(m)).join("") || `<li class="empty">Kein Spielplan.</li>`}</ul>`;
+  if (teamTab === "spielplan") {
+    const open = t.matches.filter((m) => !m.result), done = t.matches.filter((m) => m.result);
+    const pf = planFilter[t.id] || (open.length ? "open" : "done");
+    const shown = pf === "open" ? open : pf === "done" ? [...done].reverse() : t.matches;
+    body = `<div class="term-controls"><div class="seg sub">${[["open", "Anstehend", open.length], ["done", "Gespielt", done.length], ["all", "Alle", t.matches.length]].map(([k, v, n]) =>
+        `<button data-plan="${k}" data-team="${t.id}" class="${k === pf ? "active" : ""}">${v} <span class="cnt">${n}</span></button>`).join("")}</div>
+      ${open.some((m) => m.date >= today()) ? `<button class="btn primary" data-action="ics" data-team="${t.id}">📅 Kommende Spiele in den Kalender</button>` : ""}</div>
+    <ul class="match-list">${shown.map((m) => matchRow(m)).join("") || `<li class="empty">${pf === "open" ? "Keine anstehenden Spiele." : "Noch keine Spiele."}</li>`}</ul>
+    ${t.matches.some((m) => m.cup) ? `<p class="small muted" style="margin-top:.6rem">🏆 = Pokalspiel (zählt nicht für die Tabelle)</p>` : ""}`;
+  }
   if (teamTab === "bilanzen") body = bilanzTable(t);
   if (teamTab === "gegner") body = opponentsView(t);
   return `<div class="spread"><div><h1 style="margin:0">${esc(t.name)}</h1><div class="muted">${esc(t.league)}</div></div>
@@ -590,26 +599,42 @@ function viewOpponent(teamId, name) {
   <section class="card reveal"><h2>Bilanzen von ${esc(name)}</h2>${rosterTable(roster)}</section>`;
 }
 
-let termFilter = "all";
+let termFilter = "open", termTeam = null;
 function viewDates(params) {
-  if (params.get("f")) termFilter = params.get("f");
+  // Parameter aus der Adresse nur einmal übernehmen, danach gelten die Knöpfe
+  if (viewDates.q !== location.hash) {
+    viewDates.q = location.hash;
+    const f = params.get("f");
+    if (f === "mine" || f === "mine-open") { termTeam = "mine"; termFilter = f === "mine" ? "all" : "open"; }
+    else if (f) termFilter = f;
+    if (params.get("t")) termTeam = params.get("t");
+  }
+  if (termTeam == null) termTeam = S.me ? "mine" : "all";
+  if (termTeam === "mine" && !S.me) termTeam = "all";
+  const myIds = S.me ? S.club.players[S.me]?.teams || [] : [];
   let list = allMatches().sort((a, b) => ((a.date || "9") + (a.time || "")).localeCompare((b.date || "9") + (b.time || "")));
+  if (termTeam === "mine") list = list.filter((m) => myIds.includes(m.team.id));
+  else if (termTeam !== "all") list = list.filter((m) => m.team.id === termTeam);
+  const counts = { open: list.filter((m) => !m.result).length, done: list.filter((m) => m.result).length, all: list.length, home: list.filter((m) => isOwnSide(m, "home")).length };
   if (termFilter === "open") list = list.filter((m) => !m.result);
   if (termFilter === "done") list = list.filter((m) => m.result).reverse();
   if (termFilter === "home") list = list.filter((m) => isOwnSide(m, "home"));
-  if (termFilter.startsWith("mine") && S.me) list = list.filter((m) => S.club.players[S.me]?.teams.includes(m.team.id));
-  if (termFilter === "mine-open") list = list.filter((m) => !m.result);
   const byMonth = {};
   for (const m of list) (byMonth[m.date ? m.date.slice(0, 7) : "offen"] ??= []).push(m);
-  const filters = [["all", "Alle"], ["open", "Anstehend"], ["done", "Gespielt"], ["home", "Heimspiele"], ...(S.me ? [["mine", "⭐ Meine Mannschaft"], ["mine-open", "⭐ Meine anstehend"]] : [])];
+  const filters = [["open", "Anstehend"], ["done", "Gespielt"], ["home", "Heimspiele"], ["all", "Alle"]];
   viewDates.list = list;
   const future = list.filter((m) => !m.result && m.date && m.date >= today()).length;
-  const mine = termFilter.startsWith("mine");
-  return `<h1>Termine & Ergebnisse</h1><div class="seg">${filters.map(([k, v]) => `<button data-filter="${k}" class="${k === termFilter ? "active" : ""}">${v}</button>`).join("")}</div>
-    <div class="term-bar"><span class="muted small">${list.length} Spiele${future ? ` · ${future} noch offen` : ""}</span>
-      ${future ? `<button class="btn ${mine ? "primary" : ""}" data-action="ics-list">📅 ${mine ? "Alle kommenden Spiele meiner Mannschaft" : `Diese ${future} Termine`} in den Kalender</button>` : ""}</div>
+  const teamName = termTeam === "mine" ? "meiner Mannschaft" : termTeam === "all" ? "" : team(termTeam)?.name || "";
+  const opts = [["all", "Alle Mannschaften"], ...(S.me ? [["mine", `⭐ Meine Mannschaft (${myIds.map((id) => team(id)?.name).filter(Boolean).join(", ")})`]] : []), ...teams().map((t) => [t.id, t.name])];
+  const showTeam = !(termTeam !== "all" && (termTeam !== "mine" || myIds.length === 1));
+  return `<h1>Termine & Ergebnisse</h1>
+    <div class="term-controls">
+      <label class="team-pick"><span class="eyebrow">Mannschaft</span><select data-term-team>${opts.map(([k, v]) => `<option value="${esc(k)}" ${k === termTeam ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+      <div class="seg">${filters.map(([k, v]) => `<button data-filter="${k}" class="${k === termFilter ? "active" : ""}">${v} <span class="cnt">${counts[k]}</span></button>`).join("")}</div>
+    </div>
+    ${future ? `<div class="term-bar"><button class="btn primary" data-action="ics-list">📅 ${future > 1 ? `Alle ${future} kommenden Spiele` : "Das kommende Spiel"}${teamName ? " " + esc(teamName) : ""} in den Kalender</button></div>` : ""}
     ${Object.entries(byMonth).map(([mo, ms]) => `<section class="card" style="margin-bottom:1rem"><h2>${mo === "offen" ? "Ohne Termin" : new Date(mo + "-01T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h2>
-      <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam: true })).join("")}</ul></section>`).join("") || `<div class="card empty">Keine Spiele.</div>`}`;
+      <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam })).join("")}</ul></section>`).join("") || `<div class="card empty">${termFilter === "open" ? "Keine anstehenden Spiele." : "Keine Spiele."}</div>`}`;
 }
 
 // ------------------------------------------------------------------ Halle: wann ist bei uns ein Heimspiel?
@@ -934,6 +959,7 @@ window.addEventListener("hashchange", render);
 app.addEventListener("input", (e) => { if (location.hash.startsWith("#/rechner")) calcUpdate(); });
 app.addEventListener("change", (e) => {
   if (location.hash.startsWith("#/rechner")) calcUpdate();
+  if (e.target.matches("select[data-term-team]")) { termTeam = e.target.value; return render(); }
   const sel = e.target.closest("select[data-spec]");
   if (sel) {
     const side = sel.dataset.spec;
@@ -942,10 +968,11 @@ app.addEventListener("change", (e) => {
   }
 });
 app.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],tr[data-href]");
+  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],[data-plan],tr[data-href]");
   if (!t) return;
   if (t.dataset.tab) { teamTab = t.dataset.tab; return render(); }
   if (t.dataset.filter) { termFilter = t.dataset.filter; return render(); }
+  if (t.dataset.plan) { planFilter[t.dataset.team] = t.dataset.plan; return render(); }
   if (t.dataset.sort) { const k = t.dataset.sort; bilanzSort = { key: k, dir: bilanzSort.key === k ? -bilanzSort.dir : k === "rank" || k === "name" ? 1 : -1 }; return render(); }
   if (t.dataset.href && !e.target.closest("a")) { location.hash = t.dataset.href; return; }
   const a = t.dataset.action;
