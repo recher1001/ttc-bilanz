@@ -1,7 +1,7 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=13";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=14";
 embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
