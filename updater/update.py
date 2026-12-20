@@ -173,6 +173,30 @@ def dump(url: str, html: str):
     (d / f"{kind}-{n}.html").write_text(f"<!-- {url} -->\n" + html, "utf-8")
 
 
+def probe(f, cid: str, season: str):
+    """Zur Fehlersuche: welche öffentlichen Vereinsseiten gibt es (Ergebnis in data/debug/probe.txt)?"""
+    q = urllib.parse.quote(season)
+    urls = [f"clubMeetings?club={cid}",
+            f"clubMeetings?club={cid}&searchType=1&searchTimeRangeFrom=01.07.2026&searchTimeRangeTo=30.06.2027&selectedTeamId=WONoSelectionString&searchMeetings=Suchen",
+            f"clubTeams?club={cid}", f"clubTeams?club={cid}&seasonName={q}",
+            f"clubPools?club={cid}", f"clubPools?displayTyp=vorrunde&club={cid}&contestType=Erwachsene&seasonName={q}",
+            f"clubPools?displayTyp=rueckrunde&club={cid}&contestType=Erwachsene&seasonName={q}",
+            f"clubPools?displayTyp=vorrunde&club={cid}&contestType=Jugend+19&seasonName={q}"]
+    lines = []
+    for u in urls:
+        try:
+            soup = f.get(CT + u)
+            champs = sorted({query_param(a["href"], "championship") for a in soup.find_all("a", href=True) if query_param(a["href"], "championship")})
+            heads = [t["headers"][:8] for t in read_tables(soup)][:4]
+            lines.append(f"{u} -> {f.final_url} | {len(f.last_html)} | champs={champs} | tables={heads}")
+            name = re.sub(r"\W+", "_", u)[:60]
+            (DATA / "debug" / f"probe-{name}.html").write_text(f.last_html, "utf-8")
+        except Exception as e:
+            lines.append(f"{u} -> {e}")
+    (DATA / "debug").mkdir(parents=True, exist_ok=True)
+    (DATA / "debug" / "probe.txt").write_text("\n".join(lines), "utf-8")
+
+
 # ---------------------------------------------------------------- Anmeldung bei click-TT
 
 LOGIN_URL = "https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/login?federation=ByTTV&region=DE"
@@ -705,6 +729,8 @@ def run(cfg, dry_run=False):
         print("Bei click-TT angemeldet.", flush=True)
 
     teams, pages, club_url, notes = discover_teams(f, club_nr, own_club, is_own, cfg)
+    if os.environ.get("TTC_DEBUG") and "club=" in club_url:
+        probe(f, query_param(club_url, "club"), cfg.get("season", ""))
     if not teams:
         raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
     print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
