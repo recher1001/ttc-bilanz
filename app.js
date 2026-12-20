@@ -11,7 +11,7 @@ const S = { club: null, reports: {}, history: {}, me: localStorage.getItem("ttc.
 // ------------------------------------------------------------------ Hilfen
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export function nameKey(name) {
-  let n = String(name || "").normalize("NFC").replace(/\s+/g, " ").trim();
+  let n = String(name || "").normalize("NFC").replace(/\s*\([A-ZÄÖÜ]{2,6}\)\s*/g, " ").replace(/\s+/g, " ").trim();
   if (n.includes(",")) { const [last, first] = n.split(/,(.*)/s).map((s) => s.trim()); n = `${first} ${last}`; }
   n = n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
   return n.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -70,7 +70,7 @@ function lastStichtag() {
 }
 function computeLive() {
   const since = lastStichtag();
-  const qIdx = ttrIndex();
+  const qIdx = ttrIndex(true);
   for (const p of Object.values(S.club.players || {})) {
     if (p.ttrCurrent) { p.live = { value: p.ttrCurrent, estimated: false, since: null, steps: [] }; continue; }
     if (!p.ttr) { p.live = guessTtr(p, qIdx); continue; }
@@ -91,13 +91,8 @@ function computeLive() {
 // Ohne Q-TTR (z. B. neu im Verein): Leistungswert aus den Einzeln gegen Gegner mit bekanntem TTR schätzen
 function guessTtr(p, qIdx) {
   const list = gamesOf(p.id).filter((g) => !g.double).map((g) => ({ o: qIdx[nameKey(g.opponents[0])], won: g.won })).filter((x) => x.o);
-  if (list.length < 2) return null;
-  const avg = list.reduce((a, x) => a + x.o, 0) / list.length;
-  const all = [...list, { o: avg, won: true }, { o: avg, won: false }]; // ein virtueller Sieg und eine Niederlage dämpfen Ausreißer
-  const won = all.filter((x) => x.won).length;
-  let lo = 300, hi = 2800;
-  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; all.reduce((a, x) => a + winProb(mid, x.o), 0) < won ? (lo = mid) : (hi = mid); }
-  return { value: Math.round(lo), estimated: true, guess: true, n: list.length, since: null, steps: [] };
+  const v = perfRating(list);
+  return v ? { value: v, estimated: true, guess: true, n: list.length, since: null, steps: [] } : null;
 }
 const liveOf = (pid) => S.club?.players?.[pid]?.live?.value ?? S.club?.players?.[pid]?.ttr ?? null;
 const ttrLabel = (pid) => { const l = S.club?.players?.[pid]?.live; return l?.guess ? "TTR (geschätzt)" : l?.estimated ? "TTR (berechnet)" : "TTR"; };
@@ -107,13 +102,38 @@ const rosterOf = (teamId, name) => S.club?.opponents?.[teamId]?.[name] || [];
 const opponentPlayers = () => Object.values(S.club?.opponents || {}).flatMap((g) => Object.values(g).flat());
 
 // Index: Spielername → bekannte Q-TTR (eigene Spieler + Gegner)
-function ttrIndex() {
-  if (ttrIndex.c && ttrIndex.s === S.stamp) return ttrIndex.c;
-  const idx = {};
-  for (const p of opponentPlayers()) if (p.ttr) idx[nameKey(p.name)] = p.ttr;
-  for (const p of Object.values(S.club?.players || {})) if (p.ttr) idx[p.id] = p.ttr;
-  ttrIndex.c = idx; ttrIndex.s = S.stamp; return idx;
+// Ohne echten Wert (kein Q-TTR in click-TT) wird ein Schätzwert aus den Einzeln gegen uns ergänzt (GUESSED).
+const GUESSED = new Set();
+function ttrIndex(realOnly = false) {
+  if (ttrIndex.c && ttrIndex.s === S.stamp) return realOnly ? ttrIndex.r : ttrIndex.c;
+  const real = {};
+  for (const p of opponentPlayers()) if (p.ttr) real[nameKey(p.name)] = p.ttr;
+  for (const p of Object.values(S.club?.players || {})) if (p.ttr) real[p.id] = p.ttr;
+  const idx = { ...real }, games = {};
+  GUESSED.clear();
+  for (const m of allMatches()) {
+    const r = m.reportId && S.reports[m.reportId];
+    for (const g of r?.games || []) {
+      if (g.home.length !== 1) continue;
+      const [h, a] = [nameKey(g.home[0]), nameKey(g.away[0])];
+      if (!real[h] && real[a]) (games[h] ??= []).push({ o: real[a], won: g.winner === "home" });
+      if (!real[a] && real[h]) (games[a] ??= []).push({ o: real[h], won: g.winner === "away" });
+    }
+  }
+  for (const [k, list] of Object.entries(games)) { const v = perfRating(list); if (v) { idx[k] = v; GUESSED.add(k); } }
+  ttrIndex.c = idx; ttrIndex.r = real; ttrIndex.s = S.stamp; return realOnly ? real : idx;
 }
+// Leistungswert: der TTR, bei dem die erwarteten Siege den echten Siegen entsprechen (+1 virtueller Sieg und Niederlage)
+function perfRating(list) {
+  if (list.length < 2) return null;
+  const avg = list.reduce((a, x) => a + x.o, 0) / list.length;
+  const all = [...list, { o: avg, won: true }, { o: avg, won: false }];
+  const won = all.filter((x) => x.won).length;
+  let lo = 300, hi = 2800;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; all.reduce((a, x) => a + winProb(mid, x.o), 0) < won ? (lo = mid) : (hi = mid); }
+  return Math.round(lo);
+}
+const ttrText = (name, v) => (v == null ? "–" : GUESSED.has(nameKey(name)) ? `~${v}` : `${v}`);
 
 // Alle Einzel- und Doppelspiele eines Spielers aus den Spielberichten
 function gamesOf(pid) {
@@ -304,20 +324,20 @@ function viewHome() {
   const st = S.me && playerStats(S.me);
   const wins = recent.filter((m) => ownResult(m).kind === "win").length;
   const ticker = recent.slice(0, 12).map((m) => `<a href="#/spiel/${encodeURIComponent(m.id)}"><span class="tag">${esc(m.team.name)}</span> ${esc(m.home)} ${pill(m.result, ownResult(m).kind)} ${esc(m.away)}</a>`).join("");
-  let html = `<section class="hero reveal"><div class="streaks"></div>
+  let html = `<section class="hero reveal ${st ? "compact" : ""}"><div class="streaks"></div>
       <div class="hero-text">
         <div class="live"><span class="dot"></span>Live · Saison ${esc(S.club.season || "")}</div>
         <h1 class="grad">${esc(S.club.club?.name || "TTC")}</h1>
         <p>${st ? `Servus ${esc(st.p.name.split(" ")[0])}! Deine Bilanz, deine Gegner und dein TTR – alles auf einen Blick.` : "Alle Bilanzen, Ergebnisse, TTR-Werte und Prognosen – schneller und übersichtlicher als irgendwo sonst."}</p>
-        ${st ? `<a class="btn primary" href="#/spieler/${st.p.id}">Mein Profil</a>` : `<button class="btn primary" data-action="pick-me">Wer bist du? →</button>`}
-        <div class="hero-stats">
+        ${st ? `<div class="row"><a class="btn primary" href="#/spieler/${st.p.id}">Mein Profil</a><a class="btn" href="#/termine?f=mine-open">⭐ Meine Termine</a></div>` : `<button class="btn primary" data-action="pick-me">Wer bist du? →</button>`}
+        ${st ? "" : `<div class="hero-stats">
           <div><b data-count="${teams().length}">${teams().length}</b><span>Mannschaften</span></div>
           <div><b data-count="${Object.keys(S.club.players || {}).length}">${Object.keys(S.club.players || {}).length}</b><span>Spieler</span></div>
           <div><b data-count="${wins}">${wins}</b><span>Siege</span></div>
           <div><b data-count="${recent.length}">${recent.length}</b><span>Spiele gespielt</span></div>
-        </div>
+        </div>`}
       </div>
-      <canvas class="rally" aria-hidden="true"></canvas>
+      ${st ? "" : `<canvas class="rally" aria-hidden="true"></canvas>`}
     </section>
     ${ticker ? `<div class="ticker reveal"><div class="ticker-track">${ticker}${ticker}</div></div>` : ""}`;
   if (st) html += viewMeDashboard(st, upcoming);
@@ -356,7 +376,7 @@ function viewMeDashboard(st, upcoming) {
       <div class="versus"><div class="side">${esc(next.home)}</div><div class="vs">VS</div><div class="side">${esc(next.away)}</div></div>
       <div class="next"><div><div class="countdown grad">${days <= 0 ? "Heute" : days === 1 ? "Morgen" : `${days} Tage`}</div><div class="muted small">bis zum Spiel</div></div>
       ${avg != null ? ring(avg, "🔮 Ø Chance", 96) : ""}</div>
-      <a class="btn" style="margin-top:.9rem;display:inline-block" href="#/spiel/${encodeURIComponent(next.id)}">Gegner-Check →</a>`;
+      <div class="row" style="margin-top:.9rem"><a class="btn" href="#/spiel/${encodeURIComponent(next.id)}">Gegner-Check →</a><button class="btn" data-action="ics-mine">📅 Alle meine Spiele in Kalender</button></div>`;
   }
   return `<div class="bento" style="margin-bottom:1rem">
     <section class="span-4 reveal">${playerCard(st)}</section>
@@ -386,12 +406,12 @@ function viewTeam(id, tab) {
   if (!t) return notFound();
   teamTab = tab || teamTab;
   const own = t.table?.find((r) => r.own);
-  const played = t.matches.filter((m) => m.result);
+  const played = t.matches.filter((m) => m.result && !m.cup);
   const w = played.filter((m) => ownResult(m).kind === "win").length, l = played.filter((m) => ownResult(m).kind === "loss").length;
   const tabs = [["tabelle", "Tabelle"], ["spielplan", "Spielplan"], ["bilanzen", "Bilanzen"], ["gegner", "Gegner"]];
   let body = "";
   if (teamTab === "tabelle") body = leagueTable(t);
-  if (teamTab === "spielplan") body = `<div class="row" style="justify-content:flex-end;margin-bottom:.5rem"><button class="btn" data-action="ics" data-team="${t.id}">📅 In Kalender übernehmen</button></div>
+  if (teamTab === "spielplan") body = `<div class="term-bar"><span class="muted small">${t.matches.filter((m) => !m.result).length} Spiele noch offen${t.matches.some((m) => m.cup) ? " · inkl. 🏆 Pokal" : ""}</span><button class="btn primary" data-action="ics" data-team="${t.id}">📅 Alle kommenden Spiele in den Kalender</button></div>
     <ul class="match-list">${t.matches.map((m) => matchRow(m)).join("") || `<li class="empty">Kein Spielplan.</li>`}</ul>`;
   if (teamTab === "bilanzen") body = bilanzTable(t);
   if (teamTab === "gegner") body = opponentsView(t);
@@ -466,7 +486,7 @@ function viewPlayer(id) {
       const upset = exp != null && g.won && exp < 0.4;
       return `<a class="match" href="#/spiel/${encodeURIComponent(g.match.id)}">
         <div class="when">${fmtDate(g.match.date)}<br>${esc(g.game.label)}</div>
-        <div class="teams"><div>${g.double ? `<strong>Doppel</strong> mit ${esc(g.partner.join(", "))} gegen ` : "gegen "}${esc(g.opponents.join(" / "))}${o ? ` <span class="muted">(${o})</span>` : ""}</div>
+        <div class="teams"><div>${g.double ? `<strong>Doppel</strong> mit ${esc(g.partner.join(", "))} gegen ` : "gegen "}${esc(g.opponents.join(" / "))}${o ? ` <span class="muted">(${ttrText(g.opponents[0], o)})</span>` : ""}</div>
           <div class="meta">${g.match.cup ? "🏆 Pokal · " : ""}${esc(opponentOf(g.match))} · ${g.sets.map((s) => s.join(":")).join(", ")}${exp != null ? ` · Chance ${Math.round(exp * 100)}%` : ""} ${upset ? `<span class="tag upset">Überraschung</span>` : ""}</div></div>
         ${pill(g.res, g.won ? "win" : "loss")}</a>`;
     }).join("") : `<div class="empty">Noch keine Spielberichte mit diesem Spieler.</div>`}
@@ -492,7 +512,7 @@ function viewMatch(id) {
   if (r?.games?.length) {
     const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
     const idx = ttrIndex();
-    const tt = (n) => (idx[nameKey(n)] ? ` <span class="muted small">${idx[nameKey(n)]}</span>` : "");
+    const tt = (n) => (idx[nameKey(n)] ? ` <span class="muted small">${ttrText(n, idx[nameKey(n)])}</span>` : "");
     let run = [0, 0];
     return head + `<div class="grid two"><section class="card reveal"><h2>Spielbericht</h2>${r.games.map((g) => {
       run[g.winner === "home" ? 0 : 1]++;
@@ -514,8 +534,8 @@ function rosterTable(roster) {
   const me = S.me && { ttr: liveOf(S.me) };
   if (!roster.length) return `<div class="muted">Keine Aufstellung verfügbar.</div>`;
   return `<div class="table-wrap"><table><thead><tr><th>Pos</th><th>Spieler</th><th class="r">Q-TTR</th><th class="r hide-sm">Eins.</th><th class="r">Bilanz</th><th class="r">%</th>${me?.ttr ? `<th>Deine Chance</th>` : ""}</tr></thead><tbody>
-    ${roster.map((p) => { const pr = me?.ttr && p.ttr ? winProb(me.ttr, p.ttr) : null; const q = p.total ? pct(...p.total) : null;
-      return `<tr><td>${esc(p.rank || "")}</td><td>${esc(p.name)}</td><td class="r">${p.ttr ?? "–"}</td><td class="r hide-sm">${p.appearances ?? ""}</td><td class="r"><strong>${p.total?.join(":") ?? ""}</strong></td><td class="r">${q != null ? q + "%" : ""}</td>
+    ${roster.map((p) => { const pt = p.ttr ?? ttrIndex()[nameKey(p.name)]; const pr = me?.ttr && pt ? winProb(me.ttr, pt) : null; const q = p.total ? pct(...p.total) : null;
+      return `<tr><td>${esc(p.rank || "")}</td><td>${esc(p.name)}</td><td class="r">${p.ttr ?? (ttrIndex()[nameKey(p.name)] ? `<span class="muted" title="geschätzt – kein Q-TTR in click-TT">~${ttrIndex()[nameKey(p.name)]}</span>` : "–")}</td><td class="r hide-sm">${p.appearances ?? ""}</td><td class="r"><strong>${p.total?.join(":") ?? ""}</strong></td><td class="r">${q != null ? q + "%" : ""}</td>
       ${me?.ttr ? `<td>${pr != null ? `<div class="prob"><div class="bar"><span style="width:${Math.round(pr * 100)}%"></span></div><span class="num small">${Math.round(pr * 100)}%</span></div>` : "–"}</td>` : ""}</tr>`; }).join("")}
   </tbody></table></div>`;
 }
@@ -581,8 +601,13 @@ function viewDates(params) {
   if (termFilter === "mine-open") list = list.filter((m) => !m.result);
   const byMonth = {};
   for (const m of list) (byMonth[m.date ? m.date.slice(0, 7) : "offen"] ??= []).push(m);
-  const filters = [["all", "Alle"], ["open", "Anstehend"], ["done", "Gespielt"], ["home", "Heimspiele"], ...(S.me ? [["mine", "Meine Mannschaft"], ["mine-open", "Meine anstehend"]] : [])];
+  const filters = [["all", "Alle"], ["open", "Anstehend"], ["done", "Gespielt"], ["home", "Heimspiele"], ...(S.me ? [["mine", "⭐ Meine Mannschaft"], ["mine-open", "⭐ Meine anstehend"]] : [])];
+  viewDates.list = list;
+  const future = list.filter((m) => !m.result && m.date && m.date >= today()).length;
+  const mine = termFilter.startsWith("mine");
   return `<h1>Termine & Ergebnisse</h1><div class="seg">${filters.map(([k, v]) => `<button data-filter="${k}" class="${k === termFilter ? "active" : ""}">${v}</button>`).join("")}</div>
+    <div class="term-bar"><span class="muted small">${list.length} Spiele${future ? ` · ${future} noch offen` : ""}</span>
+      ${future ? `<button class="btn ${mine ? "primary" : ""}" data-action="ics-list">📅 ${mine ? "Alle kommenden Spiele meiner Mannschaft" : `Diese ${future} Termine`} in den Kalender</button>` : ""}</div>
     ${Object.entries(byMonth).map(([mo, ms]) => `<section class="card" style="margin-bottom:1rem"><h2>${mo === "offen" ? "Ohne Termin" : new Date(mo + "-01T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h2>
       <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam: true })).join("")}</ul></section>`).join("") || `<div class="card empty">Keine Spiele.</div>`}`;
 }
@@ -597,7 +622,9 @@ function hallSlot(m) {
 }
 function viewHall() {
   const now = today();
+  const seenHall = new Set();
   const home = allMatches().filter((m) => isOwnSide(m, "home") && m.date)
+    .filter((m) => { const k = `${m.date}|${m.time}|${m.home}|${m.away}`; return !seenHall.has(k) && seenHall.add(k); })
     .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
   const list = hallPast ? home.filter((m) => m.date < now).reverse() : home.filter((m) => m.date >= now);
   const byDay = {};
@@ -737,7 +764,7 @@ function upcomingCard(m) {
   const expOwn = ownHome ? plan.exp[0] : plan.exp[1];
   const editing = spec.id === m.id && spec.edit;
   const edited = spec.id === m.id && (spec.own || spec.opp);
-  const nm = (x) => `${esc(x.name)} <span class="muted small num">${x.est ? "?" : Math.round(x.ttr)}</span>`;
+  const nm = (x) => `${esc(x.name)} <span class="muted small num">${x.est ? "?" : ttrText(x.name, Math.round(x.ttr))}</span>`;
   const rows = plan.games.map((g) => {
     const ch = ownHome ? g.p : 1 - g.p;
     const mine = ownHome ? g.h : g.a, theirs = ownHome ? g.a : g.h;
@@ -763,7 +790,7 @@ function upcomingCard(m) {
     <h3 class="spec-h">Wer spielt wahrscheinlich gegen wen?</h3>
     <div class="sgame head"><div></div><div class="side">${esc(ownName)}</div><div class="mid small">Chance</div><div class="side away">${esc(oppName)}</div></div>
     ${rows}
-    <p class="small muted">„?“ = kein TTR bekannt, dafür wird der Durchschnitt der Mannschaft genommen.</p>
+    <p class="small muted">„?“ = kein TTR bekannt, dafür wird der Durchschnitt der Mannschaft genommen. „~“ = kein Q-TTR in click-TT, aus den bisherigen Ergebnissen geschätzt.</p>
     <div class="row" style="margin-top:.6rem"><button class="btn primary" data-action="spec-toggle" data-id="${esc(m.id)}">${editing ? "✓ Fertig" : "✏️ Selbst spekulieren"}</button>
       ${edited ? `<button class="btn ghost" data-action="spec-reset" data-id="${esc(m.id)}">↺ Wahrscheinliche Aufstellung</button>` : ""}</div>
     ${editing ? `<p class="small muted" style="margin-top:.8rem">Wähle für jede Position aus, wer spielt – die Chancen rechnen sich sofort neu.</p>` : ""}
@@ -854,12 +881,17 @@ const notFound = () => `<div class="card empty">Nicht gefunden. <a href="#/">Zur
 function downloadIcs(matches, name) {
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
-  const ev = matches.filter((m) => m.date && !m.result).map((m) => {
+  const q = (v) => String(v).replace(/[\\,;]/g, "\\$&");
+  const ev = matches.filter((m) => m.date && !m.result && m.date >= today()).map((m) => {
     const s = parseDate(m.date, m.time || "19:30"), e = new Date(s.getTime() + 3 * 3600e3);
+    const home = isOwnSide(m, "home");
     return ["BEGIN:VEVENT", `UID:${m.id}@ttc-bilanz`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
-      `SUMMARY:🏓 ${m.home} – ${m.away}`.replace(/[,;]/g, "\\$&"), `DESCRIPTION:${m.team.name} · ${m.team.league}`.replace(/[,;]/g, "\\$&"), "END:VEVENT"].join("\r\n");
+      `SUMMARY:${q(`${m.cup ? "🏆" : "🏓"} ${m.team.name}: ${m.home} – ${m.away}`)}`,
+      `DESCRIPTION:${q(`${m.cup ? "Pokal · " + (m.competition || "") : m.team.league} · ${home ? "Heimspiel" : "Auswärtsspiel"}${m.time ? "" : " · Uhrzeit noch offen"}`)}`,
+      ...(home ? [`LOCATION:${q("Hanselmannstraße 45, 80809 München")}`] : []), "END:VEVENT"].join("\r\n");
   });
   if (!ev.length) return toast("Keine anstehenden Termine.");
+  toast(`📅 ${ev.length} Termin${ev.length > 1 ? "e" : ""} – Datei öffnen, um sie in den Kalender zu übernehmen.`);
   const blob = new Blob([["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TTC Bilanz//DE", ...ev, "END:VCALENDAR"].join("\r\n")], { type: "text/calendar" });
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${name}.ics` });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -920,6 +952,8 @@ app.addEventListener("click", (e) => {
   if (a === "pick-me") openMe();
   if (a === "set-me") setMe(t.dataset.id);
   if (a === "ics") { const tm = team(t.dataset.team); downloadIcs(tm.matches, tm.name); }
+  if (a === "ics-mine" && S.me) { const ids = S.club.players[S.me]?.teams || []; downloadIcs(allMatches().filter((m) => ids.includes(m.team.id)), "Meine Spiele"); }
+  if (a === "ics-list") downloadIcs(viewDates.list || [], "Termine");
   if (a === "ics-one") downloadIcs(allMatches().filter((m) => m.id === t.dataset.id), "Spiel");
   if (a === "hall-future" || a === "hall-past") { hallPast = a === "hall-past"; return render(); }
   if (a === "ics-hall") return downloadIcs(allMatches().filter((m) => isOwnSide(m, "home") && m.date >= today()), "Hallenbelegung");

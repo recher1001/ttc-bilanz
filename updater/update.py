@@ -60,8 +60,8 @@ def slug(text: str) -> str:
 
 
 def name_key(name: str) -> str:
-    """'Mustermann, Max' und 'Max Mustermann' ergeben denselben Schlüssel."""
-    n = norm(name)
+    """'Mustermann, Max' und 'Max Mustermann' ergeben denselben Schlüssel. Vermerke wie '(SBEM)' zählen nicht."""
+    n = norm(re.sub(r"\s*\([A-ZÄÖÜ]{2,6}\)\s*", " ", name or ""))
     if "," in n:
         last, first = [p.strip() for p in n.split(",", 1)]
         n = f"{first} {last}"
@@ -718,6 +718,8 @@ def run(cfg, dry_run=False):
         return bool(own_tokens) and all(t in n for t in own_tokens)
     old_reports = load_json(DATA / "reports.json", {})
     history = load_json(DATA / "history.json", {})
+    for k in [k for k in history if re.search(r"-(sbem|spv|wes|sbe|sbm)-", k)]:
+        history.setdefault(re.sub(r"-(sbem|spv|wes|sbe|sbm)-", "-", k), history.pop(k))
     old_club = load_json(DATA / "club.json", {})
     now = dt.datetime.now(dt.timezone.utc)
     # Gegner-Aufstellungen ändern sich selten: höchstens einmal am Tag neu laden
@@ -927,12 +929,11 @@ def run(cfg, dry_run=False):
                 if len(sides) != 1 or (m[sides[0]] in own_names and m[sides[0]] != target["fullName"]):
                     continue
                 side = sides[0]
-            key = (m["home"], m["away"], m["date"])
+            key = (m["home"], m["away"], m["date"], target["id"])
             if key in seen_cup:
                 continue
             seen_cup.add(key)
-            m.update({"cup": True, "competition": cup["league"], "own": side})
-            mine.append(m)
+            mine.append({**m, "cup": True, "competition": cup["league"], "own": side})
         add_reports(mine)
         print(f"• Pokal {cup['name']}: {len(mine)} Begegnungen", flush=True)
         target["matches"] = sorted(target["matches"] + mine, key=lambda m: (m["date"] or "9999", m["time"] or ""))

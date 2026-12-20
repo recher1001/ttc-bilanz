@@ -32,6 +32,8 @@ export function rally(canvas) {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
   };
   const draw = (now) => {
+    if (!canvas.isConnected) return;
+    if (!(W > 20 && H > 20)) { resize(); if (!(W > 20 && H > 20)) { raf = requestAnimationFrame(draw); return; } }
     ctx.clearRect(0, 0, W, H);
     const c = [proj(-1, 0), proj(1, 0), proj(1, 1), proj(-1, 1)];
     // Tischbeine/Schatten
@@ -52,7 +54,7 @@ export function rally(canvas) {
 
     // Ball
     let s = shots[0];
-    let p = (now - t0) / s.dur;
+    let p = Math.max(0, (now - t0) / s.dur);
     if (p >= 1) { t0 = now; shots[0] = s = newShot(1 - s.from); p = 0; }
     const zA = s.from ? .97 : .03, zB = s.from ? .03 : .97;
     const bounce = .72;
