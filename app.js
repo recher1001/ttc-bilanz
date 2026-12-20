@@ -1,0 +1,834 @@
+// TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
+// aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
+
+import { enhance, confetti } from "./fx.js";
+
+const REFRESH_MS = 60_000;
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+const S = { club: null, reports: {}, history: {}, me: localStorage.getItem("ttc.me"), stamp: null };
+
+// ------------------------------------------------------------------ Hilfen
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export function nameKey(name) {
+  let n = String(name || "").normalize("NFC").replace(/\s+/g, " ").trim();
+  if (n.includes(",")) { const [last, first] = n.split(/,(.*)/s).map((s) => s.trim()); n = `${first} ${last}`; }
+  n = n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
+  return n.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const parseDate = (d, t) => (d ? new Date(`${d}T${t || "12:00"}:00`) : null);
+const fmtDate = (d, withYear = false) => {
+  if (!d) return "offen";
+  const x = new Date(`${d}T12:00:00`);
+  return `${WD[x.getDay()]}. ${String(x.getDate()).padStart(2, "0")}.${String(x.getMonth() + 1).padStart(2, "0")}.${withYear ? x.getFullYear() : ""}`;
+};
+const pct = (w, l) => (w + l ? Math.round((100 * w) / (w + l)) : null);
+const winProb = (a, b) => 1 / (1 + 10 ** ((b - a) / 150));
+const ago = (iso) => {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return "gerade eben"; if (m < 60) return `vor ${m} Min.`;
+  const h = Math.round(m / 60); if (h < 24) return `vor ${h} Std.`;
+  return `am ${new Date(iso).toLocaleDateString("de-DE")}`;
+};
+const today = () => new Date().toISOString().slice(0, 10);
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 4500);
+}
+
+// ------------------------------------------------------------------ Datenmodell
+const teams = () => S.club?.teams || [];
+const team = (id) => teams().find((t) => t.id === id);
+const allMatches = () => teams().flatMap((t) => t.matches);
+const isOwnSide = (m, side) => m[side] === m.team.fullName || (m.team.table || []).some((r) => r.own && r.team === m[side]);
+function ownResult(m) {
+  if (!m.result) return null;
+  const home = isOwnSide(m, "home");
+  const [a, b] = home ? m.result : [m.result[1], m.result[0]];
+  return { own: a, opp: b, kind: a > b ? "win" : a < b ? "loss" : "draw" };
+}
+const opponentOf = (m) => (isOwnSide(m, "home") ? m.away : m.home);
+
+function clubPlayer(id) {
+  const p = S.club?.players?.[id];
+  if (!p) return null;
+  const entries = teams().flatMap((t) => t.players.filter((x) => x.id === id).map((x) => ({ ...x, team: t })));
+  return { ...p, entries };
+}
+
+// ------------------------------------------------------------------ Aktueller TTR
+// Q-TTR wird nur zu Stichtagen festgelegt. Der aktuelle TTR ändert sich nach jedem Spieltag.
+// Liegt kein echter aktueller Wert vor (ttrCurrent), wird er aus Q-TTR + allen Einzeln seit dem
+// letzten Stichtag mit der offiziellen Formel berechnet: Δ = round((Siege − erwartete Siege) × 16).
+const QTTR_DAYS = ["02-11", "05-11", "08-11", "12-11"];
+function lastStichtag() {
+  const d = today(), y = +d.slice(0, 4);
+  const all = [y - 1, y].flatMap((yy) => QTTR_DAYS.map((md) => `${yy}-${md}`)).filter((x) => x <= d).sort();
+  return all.at(-1);
+}
+function computeLive() {
+  const since = lastStichtag();
+  const qIdx = ttrIndex();
+  for (const p of Object.values(S.club.players || {})) {
+    if (p.ttrCurrent) { p.live = { value: p.ttrCurrent, estimated: false, since: null, steps: [] }; continue; }
+    if (!p.ttr) { p.live = null; continue; }
+    let v = p.ttr; const steps = [];
+    const byMatch = new Map();
+    for (const g of gamesOf(p.id).filter((g) => !g.double && g.match.date && g.match.date >= since).reverse()) {
+      const o = qIdx[nameKey(g.opponents[0])]; if (!o) continue;
+      (byMatch.get(g.match.id) || byMatch.set(g.match.id, { m: g.match, list: [] }).get(g.match.id)).list.push({ o, won: g.won });
+    }
+    for (const { m, list } of byMatch.values()) {
+      const exp = list.reduce((a, x) => a + winProb(v, x.o), 0), won = list.filter((x) => x.won).length;
+      const d = Math.round((won - exp) * 16);
+      v += d; steps.push({ date: m.date, match: m, delta: d, value: v });
+    }
+    p.live = { value: v, estimated: true, since, steps };
+  }
+}
+const liveOf = (pid) => S.club?.players?.[pid]?.live?.value ?? S.club?.players?.[pid]?.ttr ?? null;
+const ttrLabel = (pid) => (S.club?.players?.[pid]?.live?.estimated ? "TTR (berechnet)" : "TTR");
+
+// Gegner-Aufstellungen sind pro eigener Mannschaft abgelegt: opponents[teamId][Gegnername]
+const rosterOf = (teamId, name) => S.club?.opponents?.[teamId]?.[name] || [];
+const opponentPlayers = () => Object.values(S.club?.opponents || {}).flatMap((g) => Object.values(g).flat());
+
+// Index: Spielername → bekannte Q-TTR (eigene Spieler + Gegner)
+function ttrIndex() {
+  if (ttrIndex.c && ttrIndex.s === S.stamp) return ttrIndex.c;
+  const idx = {};
+  for (const p of opponentPlayers()) if (p.ttr) idx[nameKey(p.name)] = p.ttr;
+  for (const p of Object.values(S.club?.players || {})) if (p.ttr) idx[p.id] = p.ttr;
+  ttrIndex.c = idx; ttrIndex.s = S.stamp; return idx;
+}
+
+// Alle Einzel- und Doppelspiele eines Spielers aus den Spielberichten
+function gamesOf(pid) {
+  const out = [];
+  for (const m of allMatches()) {
+    const r = m.reportId && S.reports[m.reportId];
+    if (!r) continue;
+    for (const g of r.games || []) {
+      const side = g.home.some((n) => nameKey(n) === pid) ? "home" : g.away.some((n) => nameKey(n) === pid) ? "away" : null;
+      if (!side) continue;
+      const other = side === "home" ? "away" : "home";
+      const won = g.winner === side;
+      const sets = g.sets.map((s) => { const [a, b] = s.split(":").map(Number); return side === "home" ? [a, b] : [b, a]; });
+      out.push({ match: m, game: g, side, won, double: g.home.length > 1, partner: g[side].filter((n) => nameKey(n) !== pid),
+        opponents: g[other], sets, res: side === "home" ? g.result : [...g.result].reverse() });
+    }
+  }
+  return out.sort((a, b) => (b.match.date || "").localeCompare(a.match.date || ""));
+}
+
+// ------------------------------------------------------------------ Laden + Live-Update
+async function getJSON(path) {
+  const r = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json();
+}
+async function load(initial = false) {
+  try {
+    const club = await getJSON("data/club.json");
+    if (!initial && club.generated === S.club?.generated) return updateStatus();
+    const [reports, history] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({}))]);
+    const before = S.club ? new Set(allMatches().filter((m) => m.result).map((m) => m.id)) : null;
+    for (const t of club.teams || []) for (const m of t.matches) m.team = t;
+    Object.assign(S, { club, reports, history, stamp: club.generated });
+    computeLive();
+    if (before) {
+      const fresh = allMatches().filter((m) => m.result && !before.has(m.id));
+      if (fresh.some((m) => ownResult(m).kind === "win")) confetti();
+      toast(fresh.length ? `Neue Ergebnisse: ${fresh.map((m) => `${m.team.name} ${m.result.join(":")}`).join(", ")}` : "Daten aktualisiert");
+    }
+    $("#club-name").textContent = club.club?.name || "TTC Bilanz";
+    document.title = `${club.club?.name || "TTC"} – Bilanzen`;
+    $("#demo-banner").hidden = !club.demo;
+    if (club.club?.url) $("#source-link").href = club.club.url;
+    updateMeButton(); updateStatus(); render();
+  } catch (e) {
+    console.error(e);
+    if (initial) app.innerHTML = `<div class="card empty">Daten konnten nicht geladen werden (${esc(e.message)}).</div>`;
+    $("#status .dot")?.classList.add("stale");
+  }
+}
+function updateStatus() {
+  if (!S.club) return;
+  $("#updated").textContent = `Aktualisiert ${ago(S.club.generated)}`;
+  $("#status .dot").classList.toggle("stale", Date.now() - new Date(S.club.generated) > 6 * 3600e3);
+}
+setInterval(() => document.visibilityState === "visible" && load(), REFRESH_MS);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && load());
+
+// ------------------------------------------------------------------ Bausteine
+const pill = (res, kind) => `<span class="pill ${kind || "open"}">${res ? esc(res.join(":")) : "–:–"}</span>`;
+function matchRow(m, { showTeam = false } = {}) {
+  const r = ownResult(m);
+  const home = isOwnSide(m, "home");
+  return `<li><a class="match" href="#/spiel/${encodeURIComponent(m.id)}">
+    <div class="when">${fmtDate(m.date)}<br>${esc(m.time || "")}</div>
+    <div class="teams">
+      ${showTeam ? `<div class="meta">${esc(m.team.name)} · ${esc(m.team.league)}</div>` : ""}
+      <div class="${home ? "own" : ""}">${esc(m.home)}</div>
+      <div class="${home ? "" : "own"}">${esc(m.away)}</div>
+      ${m.status ? `<div class="meta">${esc(m.status)}</div>` : ""}
+    </div>
+    ${r ? pill(m.result, r.kind) : `<div style="text-align:right"><span class="pill open">${home ? "Heim" : "Ausw."}</span><div style="margin-top:.25rem">${favTag(m)}</div></div>`}
+  </a></li>`;
+}
+function formStrip(matches) {
+  return `<span class="form">${matches.filter((m) => m.result).slice(-5).map((m) => {
+    const k = ownResult(m).kind; return `<span class="${k[0]}" title="${esc(opponentOf(m))} ${m.result.join(":")}">${{ win: "S", loss: "N", draw: "U" }[k]}</span>`;
+  }).join("")}</span>`;
+}
+function leagueTable(t, compact = false) {
+  if (!t.table?.length) return `<div class="empty">Keine Tabelle verfügbar.</div>`;
+  return `<div class="table-wrap"><table>
+    <thead><tr><th class="c">#</th><th>Mannschaft</th><th class="r">Sp</th>${compact ? "" : `<th class="r hide-sm">S</th><th class="r hide-sm">U</th><th class="r hide-sm">N</th>`}<th class="r">Spiele</th><th class="r hide-sm">+/-</th><th class="r">Punkte</th></tr></thead>
+    <tbody>${t.table.map((r) => `<tr class="${r.own ? "own" : "clickable"}" ${r.own ? "" : `data-href="#/gegner/${t.id}/${encodeURIComponent(r.team)}"`}>
+      <td class="c"><span class="rank ${r.rank <= 3 ? "r" + r.rank : ""}">${r.rank ?? ""}</span></td><td>${esc(r.team)}</td><td class="r">${r.matches ?? ""}</td>
+      ${compact ? "" : `<td class="r hide-sm">${r.won ?? ""}</td><td class="r hide-sm">${r.drawn ?? ""}</td><td class="r hide-sm">${r.lost ?? ""}</td>`}
+      <td class="r">${esc(r.games || "")}</td><td class="r hide-sm">${r.diff > 0 ? "+" : ""}${r.diff ?? ""}</td><td class="r"><strong>${esc(r.points)}</strong></td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+function sparkline(points) {
+  if (!points || points.length < 2) return `<div class="muted small">Verlauf erscheint nach mehreren Aktualisierungen.</div>`;
+  const W = 600, H = 150, P = 24;
+  const ys = points.map((p) => p[1]); const min = Math.min(...ys) - 5, max = Math.max(...ys) + 5;
+  const t0 = new Date(points[0][0]).getTime(), t1 = new Date(points.at(-1)[0]).getTime() || t0 + 1;
+  const X = (d) => P + ((new Date(d).getTime() - t0) / (t1 - t0 || 1)) * (W - 2 * P);
+  const Y = (v) => H - P - ((v - min) / (max - min || 1)) * (H - 2 * P);
+  // weiche Kurve (Catmull-Rom → Bézier)
+  const pts = points.map((p) => [X(p[0]), Y(p[1])]);
+  let path = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    path += `C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`;
+  }
+  const last = points.at(-1);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Q-TTR-Verlauf">
+    <defs><linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--club-accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--club-accent)" stop-opacity="0"/></linearGradient></defs>
+    <path class="area" d="${path}L${X(last[0])},${H - P}L${X(points[0][0])},${H - P}Z"/><path class="line" d="${path}"/>
+    ${points.map((p) => `<circle class="dotp" cx="${X(p[0])}" cy="${Y(p[1])}" r="4"><title>${fmtDate(p[0], true)}: ${p[1]}</title></circle>`).join("")}
+    <text x="${P}" y="${H - 4}">${fmtDate(points[0][0], true)}</text><text x="${W - P}" y="${H - 4}" text-anchor="end">${fmtDate(last[0], true)}</text>
+    <text x="2" y="${Y(Math.max(...ys)) + 4}">${Math.max(...ys)}</text><text x="2" y="${Y(Math.min(...ys)) + 4}">${Math.min(...ys)}</text>
+  </svg>`;
+}
+const ttrDelta = (pid) => {
+  const h = S.history[pid]; if (!h || h.length < 2) return null;
+  return h.at(-1)[1] - h[0][1];
+};
+const deltaHtml = (d) => (d == null ? "" : `<span class="${d >= 0 ? "delta-up" : "delta-down"}">${d >= 0 ? "▲ +" : "▼ "}${d}</span>`);
+// TTR-Anzeige: aktueller Wert groß, Q-TTR und Veränderung klein
+function ttrBox(pid) {
+  const p = S.club.players[pid]; if (!p) return "";
+  const live = liveOf(pid), d = p.live && p.ttr ? live - p.ttr : null;
+  return `<div class="eyebrow">${ttrLabel(pid)}</div><div class="countdown grad" data-count="${live ?? ""}">${live ?? "–"}</div>
+    <div class="small"><span class="muted">Q-TTR ${p.ttr ?? "–"}</span> ${d ? deltaHtml(d) : ""}</div>`;
+}
+const liveDelta = (pid) => { const p = S.club.players[pid]; const d = p?.live && p.ttr ? p.live.value - p.ttr : 0; return d ? ` <span class="small ${d > 0 ? "delta-up" : "delta-down"}">${d > 0 ? "+" : ""}${d}</span>` : ""; };
+// Verlauf: gespeicherte Werte + berechnete Schritte seit dem Stichtag
+function ttrSeries(pid) {
+  const h = [...(S.history[pid] || [])];
+  for (const st of S.club.players[pid]?.live?.steps || []) h.push([st.date, st.value]);
+  return h.sort((a, b) => a[0].localeCompare(b[0]));
+}
+function ttrSteps(pid) {
+  const l = S.club.players[pid]?.live; if (!l?.estimated || !l.steps.length) return "";
+  return `<p class="small muted" style="margin:.5rem 0 0">Seit dem Q-TTR-Stichtag ${fmtDate(l.since, true)}: ${l.steps.map((s) => `${fmtDate(s.date)} <span class="${s.delta >= 0 ? "delta-up" : "delta-down"}">${s.delta >= 0 ? "+" : ""}${s.delta}</span>`).join(" · ")}. Berechnet mit der offiziellen Formel (Faktor 16) – der Wert auf mytischtennis kann leicht abweichen.</p>`;
+}
+const ring = (p, label, size = 120) => `<div class="ring" style="--p:${p ?? 0};--size:${size}px"><div><b data-count="${p ?? 0}" data-suffix="%">${p ?? "–"}%</b><span>${label}</span></div></div>`;
+
+// Alle Kennzahlen eines Vereinsspielers an einer Stelle
+function playerStats(id) {
+  const p = clubPlayer(id);
+  if (!p) return null;
+  const games = gamesOf(id), idx = ttrIndex();
+  const singles = games.filter((g) => !g.double), doubles = games.filter((g) => g.double);
+  const sw = singles.filter((g) => g.won).length;
+  const tot = p.entries.reduce((a, e) => [a[0] + (e.total?.[0] || 0), a[1] + (e.total?.[1] || 0)], [0, 0]);
+  const bil = singles.length ? [sw, singles.length - sw] : tot;
+  const sets = singles.reduce((a, g) => [a[0] + g.res[0], a[1] + g.res[1]], [0, 0]);
+  const five = singles.filter((g) => g.sets.length === 5);
+  let upsets = 0; const stronger = [0, 0];
+  for (const g of singles) { const o = idx[nameKey(g.opponents[0])]; if (o && p.ttr && o > p.ttr) { stronger[g.won ? 0 : 1]++; if (g.won) upsets++; } }
+  let streak = 0; for (const g of singles) { if (g.won) streak++; else break; }
+  const positions = {};
+  for (const e of p.entries) for (const [k, v] of Object.entries(e.positions || {})) { positions[k] ??= [0, 0]; positions[k][0] += v[0]; positions[k][1] += v[1]; }
+  return { p, games, singles, doubles, bil, quote: pct(...bil), dbl: [doubles.filter((g) => g.won).length, doubles.filter((g) => !g.won).length],
+    sets, five: [five.filter((g) => g.won).length, five.filter((g) => !g.won).length], stronger, upsets, streak, positions, idx };
+}
+const tierOf = (ttr) => (!ttr ? "bronze" : ttr >= 1800 ? "elite" : ttr >= 1600 ? "gold" : ttr >= 1400 ? "silver" : "bronze");
+const tierName = { elite: "Elite", gold: "Gold", silver: "Silber", bronze: "Bronze" };
+const initials = (n) => n.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
+
+function playerCard(st) {
+  const { p } = st, e = p.entries[0];
+  const live = liveOf(p.id), t = tierOf(live);
+  return `<div class="pcard-wrap"><div class="pcard tilt ${t}" data-max="16">
+    <div class="pcard-top"><div class="rating"><span data-count="${live ?? ""}">${live ?? "–"}</span><small>TTR · Q-TTR ${p.ttr ?? "–"}</small></div>
+      <div style="text-align:right"><span class="badge">${tierName[t]}</span><div class="small" style="margin-top:.4rem;font-weight:800">POS ${esc(e?.rank || "–")}</div></div></div>
+    <div class="avatar">${esc(initials(p.name))}</div>
+    <div class="pname">${esc(p.name)}</div>
+    <div class="pteam">${esc(e?.team.name || "")} · ${esc(S.club.club?.name || "")}</div>
+    <div class="pstats">
+      <div><b>${st.bil.join(":")}</b><span>EINZEL</span></div><div><b>${st.quote ?? "–"}${st.quote != null ? "%" : ""}</b><span>QUOTE</span></div><div><b>${st.dbl.join(":")}</b><span>DOPPEL</span></div>
+      <div><b>${st.sets.join(":")}</b><span>SÄTZE</span></div><div><b>${st.five.join(":")}</b><span>5-SATZ</span></div><div><b>${st.streak}</b><span>SERIE</span></div>
+    </div></div></div>`;
+}
+
+// ------------------------------------------------------------------ Seiten
+function viewHome() {
+  const matches = allMatches();
+  const upcoming = matches.filter((m) => !m.result && m.date && m.date >= today()).sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+  const recent = matches.filter((m) => m.result).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const st = S.me && playerStats(S.me);
+  const wins = recent.filter((m) => ownResult(m).kind === "win").length;
+  const ticker = recent.slice(0, 12).map((m) => `<a href="#/spiel/${encodeURIComponent(m.id)}"><span class="tag">${esc(m.team.name)}</span> ${esc(m.home)} ${pill(m.result, ownResult(m).kind)} ${esc(m.away)}</a>`).join("");
+  let html = `<section class="hero reveal"><div class="streaks"></div>
+      <div class="hero-text">
+        <div class="live"><span class="dot"></span>Live · Saison ${esc(S.club.season || "")}</div>
+        <h1 class="grad">${esc(S.club.club?.name || "TTC")}</h1>
+        <p>${st ? `Servus ${esc(st.p.name.split(" ")[0])}! Deine Bilanz, deine Gegner und dein TTR – alles auf einen Blick.` : "Alle Bilanzen, Ergebnisse, TTR-Werte und Prognosen – schneller und übersichtlicher als irgendwo sonst."}</p>
+        ${st ? `<a class="btn primary" href="#/spieler/${st.p.id}">Mein Profil</a>` : `<button class="btn primary" data-action="pick-me">Wer bist du? →</button>`}
+        <div class="hero-stats">
+          <div><b data-count="${teams().length}">${teams().length}</b><span>Mannschaften</span></div>
+          <div><b data-count="${Object.keys(S.club.players || {}).length}">${Object.keys(S.club.players || {}).length}</b><span>Spieler</span></div>
+          <div><b data-count="${wins}">${wins}</b><span>Siege</span></div>
+          <div><b data-count="${recent.length}">${recent.length}</b><span>Spiele gespielt</span></div>
+        </div>
+      </div>
+      <canvas class="rally" aria-hidden="true"></canvas>
+    </section>
+    ${ticker ? `<div class="ticker reveal"><div class="ticker-track">${ticker}${ticker}</div></div>` : ""}`;
+  if (st) html += viewMeDashboard(st, upcoming);
+  html += `<div class="grid">
+    <section class="card reveal"><h2>Nächste Spiele <a href="#/termine?f=open">alle</a></h2><ul class="match-list">${upcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
+    <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
+  </div>
+  <h2 class="section-title">Mannschaften</h2>${teamCards()}`;
+  return html;
+}
+
+function teamCards() {
+  return `<div class="grid">${teams().map((t) => {
+    const own = t.table?.find((r) => r.own);
+    return `<a class="card reveal" href="#/mannschaft/${t.id}">
+      <div class="spread"><div><div class="eyebrow">${esc(t.league)}</div><h3 style="margin:.2rem 0 0;font-size:1.2rem">${esc(t.name)}</h3></div>${own ? `<span class="rank ${own.rank <= 3 ? "r" + own.rank : ""}" style="width:2.4rem;height:2.4rem;font-size:1.05rem">${own.rank}</span>` : ""}</div>
+      <div class="spread" style="margin-top:.9rem"><span>${own ? `<strong style="font-size:1.15rem">${esc(own.points)}</strong> <span class="muted small">Punkte · ${esc(own.games || "")}</span>` : ""}</span>${formStrip(t.matches)}</div>
+    </a>`;
+  }).join("")}</div>`;
+}
+
+function viewMeDashboard(st, upcoming) {
+  const me = st.p, mainTeam = me.entries[0]?.team;
+  const next = upcoming.find((m) => me.teams.includes(m.team.id));
+  let nextHtml = `<div class="muted">Kein anstehendes Spiel.</div>`;
+  if (next) {
+    const days = Math.ceil((parseDate(next.date) - parseDate(today())) / 864e5);
+    const roster = rosterOf(next.team.id, opponentOf(next)).filter((p) => p.ttr);
+    const myT = liveOf(me.id);
+    const chances = myT ? roster.map((p) => winProb(myT, p.ttr)) : [];
+    const avg = chances.length ? Math.round(100 * chances.reduce((a, b) => a + b, 0) / chances.length) : null;
+    nextHtml = `<div class="eyebrow">${esc(next.team.name)} · ${fmtDate(next.date, true)} ${esc(next.time || "")} · ${isOwnSide(next, "home") ? "Heimspiel" : "Auswärts"}</div>
+      <div class="versus"><div class="side">${esc(next.home)}</div><div class="vs">VS</div><div class="side">${esc(next.away)}</div></div>
+      <div class="next"><div><div class="countdown grad">${days <= 0 ? "Heute" : days === 1 ? "Morgen" : `${days} Tage`}</div><div class="muted small">bis zum Spiel</div></div>
+      ${avg != null ? ring(avg, "Ø Chance", 96) : ""}</div>
+      <a class="btn" style="margin-top:.9rem;display:inline-block" href="#/spiel/${encodeURIComponent(next.id)}">Gegner-Check →</a>`;
+  }
+  return `<div class="bento" style="margin-bottom:1rem">
+    <section class="span-4 reveal">${playerCard(st)}</section>
+    <section class="card span-8 reveal"><div class="spread"><div><div class="eyebrow">Dein Bereich</div><h2 style="font-size:1.5rem;margin:.2rem 0">${esc(me.name)}</h2></div>
+        <div class="center">${ttrBox(me.id)}</div></div>
+      <div class="row" style="gap:1.25rem;margin:.75rem 0 1rem;align-items:center">${ring(st.quote, "Siegquote")}
+        <div class="kpis" style="flex:1;min-width:240px">
+          <div class="kpi"><div class="label">Einzel</div><div class="value">${st.bil.join(":")}</div></div>
+          <div class="kpi"><div class="label">Doppel</div><div class="value">${st.dbl.join(":")}</div></div>
+          <div class="kpi"><div class="label">Siegesserie</div><div class="value">${st.streak}${st.streak >= 3 ? " 🔥" : ""}</div></div>
+          <div class="kpi"><div class="label">Form</div><div class="value"><span class="form">${st.singles.slice(0, 5).reverse().map((g) => `<span class="${g.won ? "w" : "l"}" title="${esc(g.opponents.join(" / "))}">${g.won ? "S" : "N"}</span>`).join("") || "–"}</span></div></div>
+        </div></div>
+      ${sparkline(ttrSeries(me.id))}
+    </section>
+    <section class="card span-5 reveal"><h2>Nächstes Spiel</h2>${nextHtml}</section>
+    ${mainTeam ? `<section class="card span-7 reveal"><h2>${esc(mainTeam.name)} · ${esc(mainTeam.league)} <a href="#/mannschaft/${mainTeam.id}">Mannschaft →</a></h2>${leagueTable(mainTeam, true)}</section>` : ""}
+  </div>`;
+}
+
+function viewTeams() {
+  return `<h1>Mannschaften</h1>${teamCards()}`;
+}
+
+let teamTab = "tabelle";
+function viewTeam(id, tab) {
+  const t = team(id);
+  if (!t) return notFound();
+  teamTab = tab || teamTab;
+  const own = t.table?.find((r) => r.own);
+  const played = t.matches.filter((m) => m.result);
+  const w = played.filter((m) => ownResult(m).kind === "win").length, l = played.filter((m) => ownResult(m).kind === "loss").length;
+  const tabs = [["tabelle", "Tabelle"], ["spielplan", "Spielplan"], ["bilanzen", "Bilanzen"], ["gegner", "Gegner"]];
+  let body = "";
+  if (teamTab === "tabelle") body = leagueTable(t);
+  if (teamTab === "spielplan") body = `<div class="row" style="justify-content:flex-end;margin-bottom:.5rem"><button class="btn" data-action="ics" data-team="${t.id}">📅 In Kalender übernehmen</button></div>
+    <ul class="match-list">${t.matches.map((m) => matchRow(m)).join("") || `<li class="empty">Kein Spielplan.</li>`}</ul>`;
+  if (teamTab === "bilanzen") body = bilanzTable(t);
+  if (teamTab === "gegner") body = opponentsView(t);
+  return `<div class="spread"><div><h1 style="margin:0">${esc(t.name)}</h1><div class="muted">${esc(t.league)}</div></div>
+      <div class="row">${own ? `<span class="tag">Platz ${own.rank}</span><span class="tag">${esc(own.points)} Punkte</span>` : ""}<span class="tag">${w} S · ${played.length - w - l} U · ${l} N</span>${formStrip(t.matches)}</div></div>
+    <div class="card reveal" style="margin-top:1rem">
+      <div class="seg">${tabs.map(([k, v]) => `<button data-tab="${k}" class="${k === teamTab ? "active" : ""}">${v}</button>`).join("")}</div>
+      ${body}
+    </div>`;
+}
+
+let bilanzSort = { key: "rank", dir: 1 };
+function bilanzTable(t) {
+  const positions = [...new Set(t.players.flatMap((p) => Object.keys(p.positions || {})))].sort();
+  const rows = t.players.map((p) => {
+    const singles = gamesOf(p.id).filter((g) => !g.double && g.match.team.id === t.id);
+    const dbl = gamesOf(p.id).filter((g) => g.double && g.match.team.id === t.id);
+    return { ...p, live: liveOf(p.id), w: p.total?.[0] || 0, l: p.total?.[1] || 0, q: pct(p.total?.[0] || 0, p.total?.[1] || 0) ?? -1,
+      dw: dbl.filter((g) => g.won).length, dl: dbl.filter((g) => !g.won).length, singles };
+  });
+  const k = bilanzSort.key;
+  rows.sort((a, b) => {
+    const va = k === "rank" ? parseFloat(String(a.rank).replace(/^\d+\./, "")) || 0 : a[k] ?? -1;
+    const vb = k === "rank" ? parseFloat(String(b.rank).replace(/^\d+\./, "")) || 0 : b[k] ?? -1;
+    return (va > vb ? 1 : va < vb ? -1 : 0) * bilanzSort.dir;
+  });
+  const th = (key, label, cls = "r") => `<th class="${cls} sortable" data-sort="${key}">${label}${bilanzSort.key === key ? (bilanzSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+  return `<div class="table-wrap"><table>
+    <thead><tr>${th("rank", "Pos", "c")}${th("name", "Spieler", "")}${th("live", "TTR")}${th("ttr", "Q-TTR", "r hide-sm")}${th("appearances", "Eins.", "r hide-sm")}
+      ${positions.map((p) => `<th class="r hide-sm">${esc(p)}</th>`).join("")}${th("w", "Bilanz")}${th("q", "%")}<th class="r hide-sm">Doppel</th></tr></thead>
+    <tbody>${rows.map((p) => `<tr class="clickable ${p.id === S.me ? "me" : ""}" data-href="#/spieler/${p.id}">
+      <td class="c">${esc(p.rank || "")}</td><td><a href="#/spieler/${p.id}">${esc(p.name)}</a></td><td class="r"><strong>${p.live ?? "–"}</strong>${liveDelta(p.id)}</td><td class="r hide-sm muted">${p.ttr ?? "–"}</td>
+      <td class="r hide-sm">${p.appearances ?? ""}</td>
+      ${positions.map((pos) => `<td class="r hide-sm">${p.positions?.[pos] ? p.positions[pos].join(":") : ""}</td>`).join("")}
+      <td class="r"><strong>${p.w}:${p.l}</strong></td><td class="r">${p.q >= 0 ? p.q + "%" : "–"}</td><td class="r hide-sm">${p.dw + p.dl ? `${p.dw}:${p.dl}` : ""}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+function viewPlayer(id) {
+  const st = playerStats(id);
+  if (!st) return notFound();
+  const { p, games, idx, positions } = st;
+  const isMe = S.me === id;
+  return `<div class="bento" style="margin-bottom:1rem">
+    <section class="span-4 reveal">${playerCard(st)}
+      <div class="center" style="margin-top:1rem">${isMe ? `<span class="tag hot">Das bist du</span>` : `<button class="btn primary" data-action="set-me" data-id="${id}">Das bin ich</button>`}</div></section>
+    <section class="card span-8 reveal">
+      <div class="spread"><div><div class="eyebrow">${p.entries.map((e) => `<a href="#/mannschaft/${e.team.id}">${esc(e.team.name)}</a> · Pos. ${esc(e.rank || "?")}`).join("  ·  ")}</div>
+        <h1 style="margin:.2rem 0 0">${esc(p.name)}</h1></div><div class="center">${ttrBox(id)}</div></div>
+      <div class="row" style="gap:1.25rem;margin:1rem 0;align-items:center">${ring(st.quote, "Siegquote")}
+      <div class="kpis" style="flex:1;min-width:240px">
+        <div class="kpi"><div class="label">Einzel</div><div class="value">${st.bil.join(":")}</div></div>
+        <div class="kpi"><div class="label">Doppel</div><div class="value">${st.dbl.join(":")}</div></div>
+        <div class="kpi"><div class="label">Sätze</div><div class="value">${st.sets.join(":")}</div></div>
+        <div class="kpi"><div class="label">5-Satz</div><div class="value">${st.five.join(":")}</div></div>
+        <div class="kpi"><div class="label">vs. Stärkere</div><div class="value">${st.stronger.join(":")}</div></div>
+        <div class="kpi"><div class="label">Serie</div><div class="value">${st.streak}${st.streak >= 3 ? " 🔥" : ""}</div></div>
+      </div></div>
+      <h2>TTR-Verlauf</h2>${sparkline(ttrSeries(id))}${ttrSteps(id)}
+    </section>
+  </div>
+  <div class="grid two" style="margin-bottom:1rem">
+    <section class="card reveal"><h2>Bilanz nach Position</h2>${Object.keys(positions).length ? `<table><tbody>${Object.entries(positions).sort().map(([k, v]) =>
+      `<tr><td>Position ${esc(k)}</td><td class="r"><strong>${v.join(":")}</strong></td><td style="width:50%"><div class="bar"><span style="width:${pct(v[0], v[1]) ?? 0}%"></span></div></td></tr>`).join("")}</tbody></table>` : `<div class="muted">Noch keine Daten.</div>`}
+      ${st.upsets ? `<p class="small" style="margin-top:.75rem"><span class="tag upset">🔥 ${st.upsets} Sieg${st.upsets > 1 ? "e" : ""} gegen höher bewertete Gegner</span></p>` : ""}</section>
+    <section class="card reveal"><h2>Gegen wen am häufigsten?</h2>${rivals(st)}</section>
+  </div>
+  <section class="card reveal"><h2>Alle Spiele <span class="muted small">${games.length} Spiele</span></h2>
+    ${games.length ? games.map((g) => {
+      const o = !g.double && idx[nameKey(g.opponents[0])];
+      const exp = o && liveOf(id) ? winProb(liveOf(id), o) : null;
+      const upset = exp != null && g.won && exp < 0.4;
+      return `<a class="match" href="#/spiel/${encodeURIComponent(g.match.id)}">
+        <div class="when">${fmtDate(g.match.date)}<br>${esc(g.game.label)}</div>
+        <div class="teams"><div>${g.double ? `<strong>Doppel</strong> mit ${esc(g.partner.join(", "))} gegen ` : "gegen "}${esc(g.opponents.join(" / "))}${o ? ` <span class="muted">(${o})</span>` : ""}</div>
+          <div class="meta">${esc(opponentOf(g.match))} · ${g.sets.map((s) => s.join(":")).join(", ")}${exp != null ? ` · Chance ${Math.round(exp * 100)}%` : ""} ${upset ? `<span class="tag upset">Überraschung</span>` : ""}</div></div>
+        ${pill(g.res, g.won ? "win" : "loss")}</a>`;
+    }).join("") : `<div class="empty">Noch keine Spielberichte mit diesem Spieler.</div>`}
+  </section>`;
+}
+function rivals(st) {
+  const by = {};
+  for (const g of st.singles) { const n = g.opponents[0]; (by[n] ??= [0, 0])[g.won ? 0 : 1]++; }
+  const list = Object.entries(by).sort((a, b) => b[1][0] + b[1][1] - (a[1][0] + a[1][1]) || b[1][0] - a[1][0]).slice(0, 6);
+  if (!list.length) return `<div class="muted">Noch keine Einzel.</div>`;
+  return `<table><tbody>${list.map(([n, v]) => `<tr><td>${esc(n)}</td><td class="r muted small">${st.idx[nameKey(n)] ?? ""}</td><td class="r">${pill(v, v[0] > v[1] ? "win" : v[0] < v[1] ? "loss" : "draw")}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function viewMatch(id) {
+  const m = allMatches().find((x) => x.id === id);
+  if (!m) return notFound();
+  const r = m.reportId && S.reports[m.reportId];
+  const ownHome = isOwnSide(m, "home");
+  const teamLink = (name, own) => (own ? `<a href="#/mannschaft/${m.team.id}" style="color:inherit">${esc(name)}</a>` : `<a href="${oppHref(m)}" style="color:inherit">${esc(name)} ↗</a>`);
+  const head = `<div class="card hero-mini reveal" style="margin-bottom:1rem;padding:1.5rem"><div class="streaks"></div><div class="muted small center">${esc(m.team.name)} · ${esc(m.team.league)} · ${fmtDate(m.date, true)} ${esc(m.time || "")}</div>
+    <div class="scoreline" style="margin-top:.6rem"><div class="team">${teamLink(m.home, ownHome)}</div><div class="score">${m.result ? m.result.join(" : ") : "– : –"}</div><div class="team">${teamLink(m.away, !ownHome)}</div></div>
+    ${m.status ? `<div class="center muted">${esc(m.status)}</div>` : ""}</div>`;
+  if (r?.games?.length) {
+    const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
+    const idx = ttrIndex();
+    const tt = (n) => (idx[nameKey(n)] ? ` <span class="muted small">${idx[nameKey(n)]}</span>` : "");
+    let run = [0, 0];
+    return head + `<div class="grid two"><section class="card reveal"><h2>Spielbericht</h2>${r.games.map((g) => {
+      run[g.winner === "home" ? 0 : 1]++;
+      return `<div class="game"><div class="label">${esc(g.label)}</div>
+        <div class="side ${g.winner === "home" ? "won" : ""}">${g.home.map((n) => link(n) + tt(n)).join(" / ")}</div>
+        <div class="mid">${pill(g.result, (g.winner === "home") === ownHome ? "win" : "loss")}<div class="sets">${g.sets.join(" ")}</div><div class="sets">${run.join(":")}</div></div>
+        <div class="side away ${g.winner === "away" ? "won" : ""}">${g.away.map((n) => tt(n) + " " + link(n)).join(" / ")}</div></div>`;
+    }).join("")}</section>${predictionCard(m)}</div>`;
+  }
+  if (m.result) return head + `<div class="grid two"><div class="card empty">Für dieses Spiel liegt kein Spielbericht vor.</div>${predictionCard(m)}</div>`;
+  return head + `<div class="grid two">${predictionCard(m)}
+    <section class="card reveal"><h2>Gegner-Check <a href="${oppHref(m)}">Mannschaft ansehen →</a></h2>${rosterTable(rosterOf(m.team.id, opponentOf(m)))}
+      <div class="row" style="margin-top:.9rem"><button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Termin in Kalender</button></div></section></div>`;
+}
+
+function rosterTable(roster) {
+  const me = S.me && { ttr: liveOf(S.me) };
+  if (!roster.length) return `<div class="muted">Keine Aufstellung verfügbar.</div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Pos</th><th>Spieler</th><th class="r">Q-TTR</th><th class="r hide-sm">Eins.</th><th class="r">Bilanz</th><th class="r">%</th>${me?.ttr ? `<th>Deine Chance</th>` : ""}</tr></thead><tbody>
+    ${roster.map((p) => { const pr = me?.ttr && p.ttr ? winProb(me.ttr, p.ttr) : null; const q = p.total ? pct(...p.total) : null;
+      return `<tr><td>${esc(p.rank || "")}</td><td>${esc(p.name)}</td><td class="r">${p.ttr ?? "–"}</td><td class="r hide-sm">${p.appearances ?? ""}</td><td class="r"><strong>${p.total?.join(":") ?? ""}</strong></td><td class="r">${q != null ? q + "%" : ""}</td>
+      ${me?.ttr ? `<td>${pr != null ? `<div class="prob"><div class="bar"><span style="width:${Math.round(pr * 100)}%"></span></div><span class="num small">${Math.round(pr * 100)}%</span></div>` : "–"}</td>` : ""}</tr>`; }).join("")}
+  </tbody></table></div>`;
+}
+
+function opponentsView(t) {
+  const others = (t.table || []).filter((r) => !r.own);
+  if (!others.length) return `<div class="empty">Keine Gegner bekannt.</div>`;
+  const ownRow = t.table.find((r) => r.own);
+  return `<div class="grid">${others.map((r) => {
+    const roster = rosterOf(t.id, r.team).filter((p) => p.ttr).sort((a, b) => b.ttr - a.ttr);
+    const avg = roster.length ? Math.round(roster.slice(0, 4).reduce((a, p) => a + p.ttr, 0) / Math.min(4, roster.length)) : null;
+    const games = t.matches.filter((m) => opponentOf(m) === r.team);
+    return `<a class="card" href="#/gegner/${t.id}/${encodeURIComponent(r.team)}" style="padding:1rem">
+      <div class="spread"><div class="row"><span class="rank ${r.rank <= 3 ? "r" + r.rank : ""}">${r.rank}</span><strong>${esc(r.team)}</strong></div><span class="muted small">${esc(r.points)}</span></div>
+      <div class="spread" style="margin-top:.6rem"><span class="small muted">${avg ? `Ø Q-TTR ${avg}` : ""}${ownRow && r.rank < ownRow.rank ? " · steht vor uns" : ""}</span>
+        <span class="row">${games.map((m) => (m.result ? pill(m.result, ownResult(m).kind) : favTag(m) || `<span class="tag">${fmtDate(m.date)}</span>`)).join("")}</span></div></a>`;
+  }).join("")}</div>`;
+}
+
+function viewOpponent(teamId, name) {
+  const t = team(teamId);
+  if (!t) return notFound();
+  const row = (t.table || []).find((r) => r.team === name);
+  const roster = rosterOf(teamId, name);
+  const games = t.matches.filter((m) => opponentOf(m) === name);
+  const known = roster.filter((p) => p.ttr).sort((a, b) => b.ttr - a.ttr);
+  const top = known.slice(0, 4), ownTop = t.players.filter((p) => p.ttr).sort((a, b) => b.ttr - a.ttr).slice(0, 4);
+  const avg = (l) => (l.length ? Math.round(l.reduce((a, p) => a + p.ttr, 0) / l.length) : null);
+  const tw = roster.reduce((a, p) => [a[0] + (p.total?.[0] || 0), a[1] + (p.total?.[1] || 0)], [0, 0]);
+  // direkte Duelle: Einzel unserer Spieler gegen diese Mannschaft
+  const duels = [];
+  for (const m of games) { const r = m.reportId && S.reports[m.reportId]; if (!r) continue;
+    const ownHome = isOwnSide(m, "home");
+    for (const g of r.games || []) if (g.home.length === 1) duels.push({ m, g, ours: ownHome ? g.home[0] : g.away[0], theirs: ownHome ? g.away[0] : g.home[0], won: (g.winner === "home") === ownHome, res: ownHome ? g.result : [...g.result].reverse() }); }
+  const best = [...roster].filter((p) => p.total && p.total[0] + p.total[1] >= 3).sort((a, b) => pct(...b.total) - pct(...a.total))[0];
+  return `<section class="hero reveal" style="min-height:0;grid-template-columns:1fr"><div class="streaks"></div><div class="hero-text">
+      <div class="eyebrow">Gegner · ${esc(t.league)} · <a href="#/mannschaft/${t.id}?tab=gegner">${esc(t.name)}</a></div>
+      <h1 class="grad" style="margin-top:.4rem">${esc(name)}</h1>
+      <div class="hero-stats">
+        <div><b>${row?.rank ?? "–"}.</b><span>Platz</span></div><div><b>${esc(row?.points ?? "–")}</b><span>Punkte</span></div>
+        <div><b>${esc(row?.games ?? "–")}</b><span>Spiele</span></div><div><b data-count="${avg(top) ?? ""}">${avg(top) ?? "–"}</b><span>Ø Q-TTR (Top 4)</span></div>
+        <div><b>${tw.join(":")}</b><span>Einzel gesamt</span></div></div></div></section>
+  <div class="grid two" style="margin-bottom:1rem">
+    <section class="card reveal"><h2>Wer ist stärker?</h2>
+      <div class="kpis"><div class="kpi"><div class="label">Ø Q-TTR ${esc(t.name)}</div><div class="value">${avg(ownTop) ?? "–"}</div></div><div class="kpi"><div class="label">Ø Q-TTR Gegner</div><div class="value">${avg(top) ?? "–"}</div></div></div>
+      ${avg(ownTop) && avg(top) ? `<p>Chance pro Einzel für uns: <strong>${Math.round(winProb(avg(ownTop), avg(top)) * 100)}%</strong> – ${avg(ownTop) >= avg(top) ? "wir sind auf dem Papier stärker." : "der Gegner ist auf dem Papier stärker."}</p>` : ""}
+      ${best ? `<p class="small">Gefährlichster Spieler nach Bilanz: <strong>${esc(best.name)}</strong> (${best.total.join(":")}, ${pct(...best.total)}%)</p>` : ""}
+      <h3 style="margin-top:1rem">Spiele gegen uns</h3><ul class="match-list">${games.map((m) => matchRow(m)).join("") || `<li class="empty">Keine.</li>`}</ul></section>
+    <section class="card reveal"><h2>Direkte Duelle <span class="muted small">${duels.filter((d) => d.won).length}:${duels.filter((d) => !d.won).length}</span></h2>
+      ${duels.length ? duels.map((d) => `<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--line)"><span>${S.club.players[nameKey(d.ours)] ? `<a href="#/spieler/${nameKey(d.ours)}">${esc(d.ours)}</a>` : esc(d.ours)} <span class="muted">vs</span> ${esc(d.theirs)}</span>${pill(d.res, d.won ? "win" : "loss")}</div>`).join("") : `<div class="muted">Noch keine Einzel gegen diese Mannschaft.</div>`}</section>
+  </div>
+  <section class="card reveal"><h2>Bilanzen von ${esc(name)}</h2>${rosterTable(roster)}</section>`;
+}
+
+let termFilter = "all";
+function viewDates(params) {
+  if (params.get("f")) termFilter = params.get("f");
+  let list = allMatches().sort((a, b) => ((a.date || "9") + (a.time || "")).localeCompare((b.date || "9") + (b.time || "")));
+  if (termFilter === "open") list = list.filter((m) => !m.result);
+  if (termFilter === "done") list = list.filter((m) => m.result).reverse();
+  if (termFilter === "home") list = list.filter((m) => isOwnSide(m, "home"));
+  if (termFilter === "mine" && S.me) list = list.filter((m) => S.club.players[S.me]?.teams.includes(m.team.id));
+  const byMonth = {};
+  for (const m of list) (byMonth[m.date ? m.date.slice(0, 7) : "offen"] ??= []).push(m);
+  const filters = [["all", "Alle"], ["open", "Anstehend"], ["done", "Gespielt"], ["home", "Heimspiele"], ...(S.me ? [["mine", "Meine Mannschaft"]] : [])];
+  return `<h1>Termine & Ergebnisse</h1><div class="seg">${filters.map(([k, v]) => `<button data-filter="${k}" class="${k === termFilter ? "active" : ""}">${v}</button>`).join("")}</div>
+    ${Object.entries(byMonth).map(([mo, ms]) => `<section class="card" style="margin-bottom:1rem"><h2>${mo === "offen" ? "Ohne Termin" : new Date(mo + "-01T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h2>
+      <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam: true })).join("")}</ul></section>`).join("") || `<div class="card empty">Keine Spiele.</div>`}`;
+}
+
+function viewCalc() {
+  const me = S.me && S.club.players[S.me];
+  return `<h1>TTR-Rechner</h1><p class="muted">Berechnet Gewinnwahrscheinlichkeit und ungefähre Q-TTR-Änderung nach der offiziellen Formel (Änderungskonstante 16 + Zuschläge).</p>
+  <div class="grid two"><section class="card">
+    <div class="row" style="margin-bottom:.75rem"><label>Dein TTR <input id="c-me" type="number" value="${(S.me && liveOf(S.me)) || 1500}"></label></div>
+    <div class="row small" style="margin-bottom:.75rem">
+      <label><input type="checkbox" id="c-new"> weniger als 30 Spiele (+4)</label>
+      <label><input type="checkbox" id="c-u21"> unter 21 Jahre (+4)</label>
+      <label><input type="checkbox" id="c-u16"> unter 16 Jahre (+4)</label>
+      <label><input type="checkbox" id="c-inact"> &gt;1 Jahr ohne Spiel (+4)</label></div>
+    <table><thead><tr><th>Gegner Q-TTR</th><th>Ergebnis</th><th class="r">Chance</th><th></th></tr></thead><tbody id="c-rows"></tbody></table>
+    <div class="row" style="margin-top:.75rem"><button class="btn" data-action="c-add">+ Gegner</button></div>
+  </section><section class="card"><h2>Ergebnis</h2><div id="c-out"></div></section></div>`;
+}
+function calcRow(ttr = 1500, won = true) {
+  return `<tr><td><input type="number" class="c-opp" value="${ttr}"></td><td><select class="c-res"><option value="1" ${won ? "selected" : ""}>Sieg</option><option value="0" ${won ? "" : "selected"}>Niederlage</option></select></td><td class="r c-p">–</td><td><button class="btn ghost" data-action="c-del" aria-label="Entfernen">✕</button></td></tr>`;
+}
+function calcUpdate() {
+  const me = +$("#c-me").value || 0;
+  const k = 16 + ["#c-new", "#c-u21", "#c-u16", "#c-inact"].filter((s) => $(s).checked).length * 4;
+  let exp = 0, got = 0;
+  for (const tr of app.querySelectorAll("#c-rows tr")) {
+    const o = +$(".c-opp", tr).value || 0, p = winProb(me, o);
+    $(".c-p", tr).textContent = `${Math.round(p * 100)}%`;
+    exp += p; got += +$(".c-res", tr).value;
+  }
+  const delta = Math.round((got - exp) * k);
+  $("#c-out").innerHTML = `<div class="kpis"><div class="kpi"><div class="label">Änderung</div><div class="value ${delta >= 0 ? "delta-up" : "delta-down"}">${delta >= 0 ? "+" : ""}${delta}</div></div>
+    <div class="kpi"><div class="label">Neue Q-TTR ca.</div><div class="value">${me + delta}</div></div>
+    <div class="kpi"><div class="label">Erwartete Siege</div><div class="value">${exp.toFixed(2)}</div></div>
+    <div class="kpi"><div class="label">Faktor</div><div class="value">${k}</div></div></div>
+    <p class="small muted">Formel: Änderung = (Siege − erwartete Siege) × Faktor; Gewinnchance = 1 / (1 + 10^((Gegner − Du)/150)). Der offizielle Wert kann durch Rundung leicht abweichen.</p>`;
+}
+
+// ------------------------------------------------------------------ Prognose
+// Spielsystem aus dem letzten Spielbericht der Mannschaft ableiten (z. B. D1, D2, 1-2, 2-1 …).
+const DEFAULT_SCHEME = ["D1", "D2", "1-2", "2-1", "3-4", "4-3", "1-1", "2-2", "3-3", "4-4"];
+function schemeOf(t) {
+  const r = t.matches.filter((m) => m.reportId && S.reports[m.reportId]?.games?.length).map((m) => S.reports[m.reportId]).at(-1);
+  const labels = r ? r.games.map((g) => g.label) : [];
+  const ok = labels.filter((l) => /^D\d$/i.test(l) || /^\d-\d$/.test(l));
+  return ok.length >= 4 ? ok : DEFAULT_SCHEME;
+}
+const rankNum = (r) => { const m = String(r || "").match(/(\d+)\s*$/); return m ? +m[1] : 99; };
+// wahrscheinliche Aufstellung: nach Position, bevorzugt Spieler mit Einsätzen
+function likelyLineup(players, size) {
+  const sorted = [...players].sort((a, b) => rankNum(a.rank) - rankNum(b.rank));
+  const active = sorted.filter((p) => (p.appearances ?? 1) > 0);
+  return (active.length >= size ? active : sorted).slice(0, size).map((p) => ({ name: p.name, ttr: (S.club.players[p.id] && liveOf(p.id)) ?? p.ttr ?? ttrIndex()[nameKey(p.name)] ?? null }));
+}
+// exakte Verteilung der gewonnenen Spiele (Faltung der Einzelwahrscheinlichkeiten)
+function outcome(probs) {
+  let dist = [1];
+  for (const p of probs) {
+    const next = new Array(dist.length + 1).fill(0);
+    dist.forEach((v, k) => { next[k] += v * (1 - p); next[k + 1] += v * p; });
+    dist = next;
+  }
+  const n = probs.length; let win = 0, draw = 0, loss = 0;
+  dist.forEach((v, k) => { if (2 * k > n) win += v; else if (2 * k === n) draw += v; else loss += v; });
+  const exp = probs.reduce((a, b) => a + b, 0);
+  return { win, draw, loss, exp: [exp, n - exp], n };
+}
+const avgTtr = (l) => { const k = l.filter((p) => p.ttr); return k.length ? k.reduce((a, p) => a + p.ttr, 0) / k.length : null; };
+const fill = (l) => { const a = avgTtr(l); return a == null ? null : l.map((p) => ({ ...p, ttr: p.ttr ?? a })); };
+
+// Prognose aus Sicht der Heimmannschaft. Gespielt: mit den Spielern aus dem Spielbericht.
+function predict(m) {
+  const key = `${S.stamp}|${m.id}`;
+  predict.c ??= new Map();
+  if (predict.c.has(key)) return predict.c.get(key);
+  let res = null;
+  const r = m.reportId && S.reports[m.reportId];
+  const idx = ttrIndex();
+  const look = (n) => ({ name: n, ttr: (S.club.players[nameKey(n)] && liveOf(nameKey(n))) ?? idx[nameKey(n)] ?? null });
+  let pairs = [];
+  let home, away;
+  if (r?.games?.length) {
+    const hs = r.games.flatMap((g) => g.home.map(look)), as = r.games.flatMap((g) => g.away.map(look));
+    if (avgTtr(hs) && avgTtr(as)) {
+      const ha = avgTtr(hs), aa = avgTtr(as);
+      pairs = r.games.map((g) => [g.home.map((n) => look(n).ttr ?? ha), g.away.map((n) => look(n).ttr ?? aa)]);
+      const uniq = (l) => [...new Map(l.map((p) => [p.name, p])).values()];
+      home = uniq(r.games.filter((g) => g.home.length === 1).flatMap((g) => g.home.map(look)));
+      away = uniq(r.games.filter((g) => g.away.length === 1).flatMap((g) => g.away.map(look)));
+    }
+  } else if (!m.result) {
+    const scheme = schemeOf(m.team);
+    const size = Math.max(...scheme.flatMap((l) => (/^\d-\d$/.test(l) ? l.split("-").map(Number) : [2 * +l.slice(1)])));
+    const own = likelyLineup(m.team.players, size), opp = likelyLineup(rosterOf(m.team.id, opponentOf(m)), size);
+    const ownHome = isOwnSide(m, "home");
+    home = fill(ownHome ? own : opp); away = fill(ownHome ? opp : own);
+    if (home && away && home.length && away.length) {
+      const at = (l, i) => l[Math.min(i, l.length - 1)].ttr;
+      pairs = scheme.map((l) => {
+        if (/^\d-\d$/.test(l)) { const [h, a] = l.split("-").map((x) => +x - 1); return [[at(home, h)], [at(away, a)]]; }
+        const d = 2 * (+l.slice(1) - 1); return [[at(home, d), at(home, d + 1)], [at(away, d), at(away, d + 1)]];
+      });
+    }
+  }
+  if (pairs.length) {
+    const mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
+    const probs = pairs.map(([h, a]) => winProb(mean(h), mean(a)));
+    res = { ...outcome(probs), home, away, homeAvg: Math.round(avgTtr(home || [])), awayAvg: Math.round(avgTtr(away || [])), basedOn: r?.games?.length ? "report" : "lineup" };
+  }
+  predict.c.set(key, res);
+  return res;
+}
+// Aus Sicht unseres Vereins
+function ownPrediction(m) {
+  const p = predict(m); if (!p) return null;
+  const home = isOwnSide(m, "home");
+  return { ...p, own: home ? p.win : p.loss, opp: home ? p.loss : p.win, draw: p.draw, expOwn: home ? p.exp[0] : p.exp[1], expOpp: home ? p.exp[1] : p.exp[0],
+    ownAvg: home ? p.homeAvg : p.awayAvg, oppAvg: home ? p.awayAvg : p.homeAvg, ownLineup: home ? p.home : p.away, oppLineup: home ? p.away : p.home };
+}
+function predictionCard(m) {
+  const p = ownPrediction(m);
+  if (!p) return `<section class="card reveal"><h2>Prognose</h2><div class="muted">Für eine Prognose fehlen Q-TTR-Werte der Spieler.</div></section>`;
+  const pc = (x) => Math.round(x * 100);
+  const fav = p.own > p.opp ? S.club.club?.name && m.team.name : opponentOf(m);
+  const ownName = isOwnSide(m, "home") ? m.home : m.away;
+  let verdict;
+  if (m.result) {
+    const r = ownResult(m);
+    const expected = (p.own > p.opp && r.kind === "win") || (p.opp > p.own && r.kind === "loss") || r.kind === "draw";
+    verdict = `<p style="margin:.9rem 0 0">Mit den Spielern, die wirklich gespielt haben, war <strong>${esc(p.own >= p.opp ? ownName : opponentOf(m))}</strong> Favorit (${pc(Math.max(p.own, p.opp))}%).
+      Ergebnis ${m.result.join(":")} – ${expected ? `<span class="tag">wie erwartet</span>` : `<span class="tag upset">Überraschung!</span>`}</p>`;
+  } else {
+    verdict = `<p style="margin:.9rem 0 0">Favorit: <strong>${esc(p.own >= p.opp ? ownName : opponentOf(m))}</strong>${Math.abs(p.own - p.opp) < .12 ? " – aber sehr knapp!" : ""}</p>`;
+  }
+  const lineup = (l) => (l || []).map((x) => `<div class="spread small"><span>${esc(x.name)}</span><span class="muted num">${x.ttr ? Math.round(x.ttr) : "–"}</span></div>`).join("");
+  return `<section class="card reveal"><h2>${m.result ? "Theorie gegen Realität" : "Prognose"} <span class="muted small">${p.basedOn === "report" ? "mit echter Aufstellung" : "mit wahrscheinlicher Aufstellung"}</span></h2>
+    <div class="spread"><div><div class="eyebrow">${esc(ownName)}</div><div class="countdown grad" data-count="${pc(p.own)}" data-suffix="%">${pc(p.own)}%</div></div>
+      <div class="center"><div class="eyebrow">Unentschieden</div><div style="font-size:1.4rem;font-weight:800">${pc(p.draw)}%</div></div>
+      <div style="text-align:right"><div class="eyebrow">${esc(opponentOf(m))}</div><div class="countdown" data-count="${pc(p.opp)}" data-suffix="%">${pc(p.opp)}%</div></div></div>
+    <div class="tri"><span style="width:${pc(p.own)}%" class="w"></span><span style="width:${pc(p.draw)}%" class="d"></span><span style="width:${pc(p.opp)}%" class="l"></span></div>
+    <div class="kpis" style="margin-top:.9rem">
+      <div class="kpi"><div class="label">Erwartete Spiele</div><div class="value">${p.expOwn.toFixed(1)} : ${p.expOpp.toFixed(1)}</div></div>
+      <div class="kpi"><div class="label">Ø Q-TTR wir</div><div class="value">${p.ownAvg || "–"}</div></div>
+      <div class="kpi"><div class="label">Ø Q-TTR Gegner</div><div class="value">${p.oppAvg || "–"}</div></div></div>
+    ${verdict}
+    <details style="margin-top:.75rem"><summary class="small" style="cursor:pointer;color:var(--brand)">Aufstellungen anzeigen</summary>
+      <div class="grid two" style="margin-top:.5rem;gap:1.5rem"><div><div class="eyebrow">${esc(ownName)}</div>${lineup(p.ownLineup)}</div><div><div class="eyebrow">${esc(opponentOf(m))}</div>${lineup(p.oppLineup)}</div></div></details>
+  </section>`;
+}
+const favTag = (m) => { const p = !m.result && ownPrediction(m); return p ? `<span class="tag ${p.own > p.opp ? "upset" : ""}">${Math.round(p.own * 100)}% Sieg</span>` : ""; };
+const oppHref = (m) => `#/gegner/${m.team.id}/${encodeURIComponent(opponentOf(m))}`;
+
+const notFound = () => `<div class="card empty">Nicht gefunden. <a href="#/">Zur Startseite</a></div>`;
+
+// ------------------------------------------------------------------ Kalender (.ics)
+function downloadIcs(matches, name) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
+  const ev = matches.filter((m) => m.date && !m.result).map((m) => {
+    const s = parseDate(m.date, m.time || "19:30"), e = new Date(s.getTime() + 3 * 3600e3);
+    return ["BEGIN:VEVENT", `UID:${m.id}@ttc-bilanz`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
+      `SUMMARY:🏓 ${m.home} – ${m.away}`.replace(/[,;]/g, "\\$&"), `DESCRIPTION:${m.team.name} · ${m.team.league}`.replace(/[,;]/g, "\\$&"), "END:VEVENT"].join("\r\n");
+  });
+  if (!ev.length) return toast("Keine anstehenden Termine.");
+  const blob = new Blob([["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TTC Bilanz//DE", ...ev, "END:VCALENDAR"].join("\r\n")], { type: "text/calendar" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${name}.ics` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ------------------------------------------------------------------ Router
+function render() {
+  if (!S.club) return;
+  const [path, query] = (location.hash.slice(1) || "/").split("?");
+  const params = new URLSearchParams(query);
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const view = {
+    "": () => viewHome(), mannschaften: viewTeams, mannschaft: () => viewTeam(parts[1], params.get("tab")),
+    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), rechner: viewCalc,
+  }[parts[0] || ""] || notFound;
+  const y = render.lastPath === path ? scrollY : 0;
+  const changed = render.lastPath !== path;
+  const swap = () => {
+    app.innerHTML = view();
+    if (parts[0] === "rechner") {
+      const me = S.me && { ttr: liveOf(S.me) };
+      const idx = opponentPlayers().filter((p) => p.ttr);
+      const sample = me?.ttr ? idx.sort((a, b) => Math.abs(a.ttr - me.ttr) - Math.abs(b.ttr - me.ttr)).slice(0, 2).map((p) => p.ttr) : [1520, 1480];
+      $("#c-rows").innerHTML = calcRow(sample[0] || 1500, true) + calcRow(sample[1] || 1500, false);
+      calcUpdate();
+    }
+    enhance(app);
+    scrollTo(0, changed ? 0 : y);
+  };
+  if (render.lastPath !== undefined && changed && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(swap);
+  else swap();
+  render.lastPath = path;
+  for (const a of document.querySelectorAll("#nav a")) {
+    const target = a.getAttribute("href").slice(2).split("/")[0];
+    a.classList.toggle("active", target === (["mannschaft", "gegner"].includes(parts[0]) ? "mannschaften" : parts[0] || ""));
+  }
+}
+window.addEventListener("hashchange", render);
+
+app.addEventListener("input", (e) => { if (location.hash.startsWith("#/rechner")) calcUpdate(); });
+app.addEventListener("change", (e) => { if (location.hash.startsWith("#/rechner")) calcUpdate(); });
+app.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],tr[data-href]");
+  if (!t) return;
+  if (t.dataset.tab) { teamTab = t.dataset.tab; return render(); }
+  if (t.dataset.filter) { termFilter = t.dataset.filter; return render(); }
+  if (t.dataset.sort) { const k = t.dataset.sort; bilanzSort = { key: k, dir: bilanzSort.key === k ? -bilanzSort.dir : k === "rank" || k === "name" ? 1 : -1 }; return render(); }
+  if (t.dataset.href && !e.target.closest("a")) { location.hash = t.dataset.href; return; }
+  const a = t.dataset.action;
+  if (a === "pick-me") openMe();
+  if (a === "set-me") setMe(t.dataset.id);
+  if (a === "ics") { const tm = team(t.dataset.team); downloadIcs(tm.matches, tm.name); }
+  if (a === "ics-one") downloadIcs(allMatches().filter((m) => m.id === t.dataset.id), "Spiel");
+  if (a === "c-add") { $("#c-rows").insertAdjacentHTML("beforeend", calcRow()); calcUpdate(); }
+  if (a === "c-del") { t.closest("tr").remove(); calcUpdate(); }
+});
+
+// ------------------------------------------------------------------ „Wer bist du?“
+function setMe(id) {
+  S.me = id || null;
+  id ? localStorage.setItem("ttc.me", id) : localStorage.removeItem("ttc.me");
+  updateMeButton(); render();
+  if (id) toast(`Hallo ${S.club.players[id]?.name.split(" ")[0]}! Dein Bereich ist jetzt auf der Startseite.`);
+}
+function updateMeButton() {
+  const p = S.me && S.club?.players?.[S.me];
+  $("#me-button").textContent = p ? `👤 ${p.name.split(" ")[0]}` : "Wer bist du?";
+}
+function renderMeList() {
+  const f = nameKey($("#me-filter").value);
+  $("#me-list").innerHTML = teams().map((t) => {
+    const ps = t.players.filter((p) => !f || p.id.includes(f));
+    return ps.length ? `<h3>${esc(t.name)}</h3>${ps.map((p) => `<button type="button" data-id="${p.id}" class="${p.id === S.me ? "selected" : ""}"><span>${esc(p.name)}</span><span class="muted">${liveOf(p.id) ?? ""}</span></button>`).join("")}` : "";
+  }).join("") || `<div class="empty">Kein Spieler gefunden.</div>`;
+}
+function openMe() { $("#me-filter").value = ""; renderMeList(); $("#me-dialog").showModal(); $("#me-filter").focus(); }
+$("#me-button").addEventListener("click", openMe);
+$("#me-filter").addEventListener("input", renderMeList);
+$("#me-list").addEventListener("click", (e) => { const b = e.target.closest("button[data-id]"); if (b) { setMe(b.dataset.id); $("#me-dialog").close(); } });
+$("#me-clear").addEventListener("click", () => setMe(null));
+$("#theme-button").addEventListener("click", () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t; localStorage.setItem("ttc.theme", t);
+  $("#theme-button").textContent = t === "dark" ? "☀" : "☾";
+});
+
+// ------------------------------------------------------------------ Suche
+const search = $("#search"), results = $("#search-results");
+search.addEventListener("input", () => {
+  const q = nameKey(search.value);
+  if (!q) return (results.hidden = true);
+  const hits = [
+    ...Object.values(S.club?.players || {}).filter((p) => p.id.includes(q)).map((p) => ({ href: `#/spieler/${p.id}`, label: p.name, meta: `TTR ${liveOf(p.id) ?? "–"} · ${p.teams.map((t) => team(t)?.name).join(", ")}` })),
+    ...teams().filter((t) => nameKey(t.name + " " + t.league).includes(q)).map((t) => ({ href: `#/mannschaft/${t.id}`, label: t.name, meta: t.league })),
+  ].slice(0, 8);
+  results.innerHTML = hits.map((h, i) => `<a href="${h.href}" class="${i ? "" : "active"}"><span>${esc(h.label)}</span><span class="muted small">${esc(h.meta)}</span></a>`).join("") || `<div class="empty">Nichts gefunden</div>`;
+  results.hidden = false;
+});
+search.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const a = $("a", results); if (a) { location.hash = a.getAttribute("href"); search.value = ""; results.hidden = true; search.blur(); } }
+  if (e.key === "Escape") { search.value = ""; results.hidden = true; }
+});
+document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search.focus(); search.select(); } });
+results.addEventListener("click", () => { search.value = ""; results.hidden = true; });
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) results.hidden = true; });
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+load(true);

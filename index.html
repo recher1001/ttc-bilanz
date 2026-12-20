@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TTC Bilanz</title>
+  <meta name="description" content="Bilanzen, Ergebnisse und Q-TTR-Werte des TTC München 1992 – übersichtlich und automatisch aktualisiert.">
+  <meta name="theme-color" content="#060609">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Farbschema vor dem ersten Zeichnen setzen, damit nichts aufblitzt.
+    document.documentElement.dataset.theme = localStorage.getItem("ttc.theme") ||
+      "dark";
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span id="club-name">TTC Bilanz</span>
+    </a>
+    <nav class="tabs" id="nav">
+      <a href="#/"><span class="ico">🏠</span>Start</a>
+      <a href="#/mannschaften"><span class="ico">👥</span>Teams</a>
+      <a href="#/termine"><span class="ico">📅</span>Termine</a>
+      <a href="#/rechner"><span class="ico">🧮</span>TTR</a>
+    </nav>
+    <div class="search">
+      <input id="search" type="search" placeholder="Spieler oder Mannschaft suchen" autocomplete="off" aria-label="Suchen"><kbd>Strg K</kbd>
+      <div id="search-results" class="search-results" hidden></div>
+    </div>
+    <button id="me-button" class="chip" type="button" title="Wer bist du?">Wer bist du?</button>
+    <button id="theme-button" class="icon-btn" type="button" aria-label="Hell/Dunkel umschalten">☀</button>
+  </header>
+
+  <div id="demo-banner" class="banner" hidden>
+    <strong>Beispieldaten:</strong> Alle Namen und Ergebnisse sind erfunden. Echte Daten erscheinen, sobald das Update-Skript gelaufen ist.
+  </div>
+
+  <main id="app" aria-live="polite"><p class="muted center">Lade Daten …</p></main>
+
+  <footer class="footer">
+    <span id="status"><span class="dot"></span> <span id="updated">–</span></span>
+    <span>Daten: <a id="source-link" href="https://www.mytischtennis.de" rel="noopener">click-TT / mytischtennis.de</a></span>
+  </footer>
+
+  <dialog id="me-dialog">
+    <form method="dialog" class="dialog">
+      <h2>Wer bist du?</h2>
+      <p class="muted">Deine Auswahl wird nur in diesem Browser gespeichert.</p>
+      <input id="me-filter" type="search" placeholder="Name filtern" autocomplete="off">
+      <div id="me-list" class="me-list"></div>
+      <div class="dialog-actions">
+        <button value="clear" class="btn ghost" id="me-clear">Auswahl löschen</button>
+        <button value="cancel" class="btn">Schließen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

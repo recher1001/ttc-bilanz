@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <pattern id="raute" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45 50 50)">
+      <rect width="14" height="14" fill="#fff"/><rect width="7" height="7" fill="#d6363d"/><rect x="7" y="7" width="7" height="7" fill="#d6363d"/>
+    </pattern>
+    <path id="top" d="M17 50 A33 33 0 0 1 83 50"/>
+    <path id="bottom" d="M14 50 A36 36 0 0 0 86 50"/>
+  </defs>
+  <circle cx="50" cy="50" r="49" fill="#d6363d"/>
+  <circle cx="50" cy="50" r="46" fill="#111"/>
+  <circle cx="50" cy="50" r="28" fill="url(#raute)" stroke="#fff" stroke-width="1.5"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="12" fill="#fff" text-anchor="middle" letter-spacing="1"><textPath href="#top" startOffset="50%">TTC</textPath></text>
+  <text font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="10.5" fill="#fff" text-anchor="middle" letter-spacing="1"><textPath href="#bottom" startOffset="50%">1992 MÜNCHEN</textPath></text>
+  <text x="11" y="54" font-size="8" fill="#fff" text-anchor="middle">★</text><text x="89" y="54" font-size="8" fill="#fff" text-anchor="middle">★</text>
+  <g transform="rotate(-25 50 50)"><circle cx="42" cy="44" r="12" fill="#111" stroke="#fff" stroke-width="1.2"/><rect x="39.5" y="54" width="5" height="13" rx="2.5" fill="#111" stroke="#fff" stroke-width="1"/></g>
+  <g transform="rotate(25 50 50)"><circle cx="58" cy="44" r="12" fill="#d6363d" stroke="#fff" stroke-width="1.2"/><rect x="55.5" y="54" width="5" height="13" rx="2.5" fill="#d6363d" stroke="#fff" stroke-width="1"/></g>
+  <circle cx="50" cy="62" r="3.2" fill="#fff" stroke="#111" stroke-width=".8"/>
+</svg>
