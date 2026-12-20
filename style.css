@@ -869,3 +869,12 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 .me-card { cursor: pointer; }
 .me-card:hover { border-color: color-mix(in srgb, var(--club) 45%, transparent); }
 .me-card .small-btn { margin-top: .5rem; padding: .45rem .9rem; font-size: .85rem; min-height: 0; }
+
+/* Text in Zeilen und Karten: Buchstaben rücken zusammen */
+[data-tin]:not(.go) .ti { opacity: 0; }
+[data-tin].go .ti { animation: textin .85s cubic-bezier(.2, .85, .25, 1) both; animation-delay: calc(var(--k) * 110ms + 60ms); }
+@keyframes textin {
+  from { opacity: 0; letter-spacing: .55em; filter: blur(5px); transform: translateX(-14px); }
+  55% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { [data-tin] .ti { animation: none !important; opacity: 1 !important; } }

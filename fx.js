@@ -193,8 +193,25 @@ export function confetti() {
 const lio = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
   for (const e of es) if (e.isIntersecting) { e.target.classList.add("go"); lio.unobserve(e.target); }
 }, { rootMargin: "0px 0px -18% 0px", threshold: .9 }) : null;
+// Zeilen in Listen und Karten: Buchstaben rücken zusammen, Zeile für Zeile
+const tio = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
+  for (const e of es) if (e.isIntersecting) { e.target.classList.add("go"); tio.unobserve(e.target); }
+}, { rootMargin: "0px 0px -10% 0px", threshold: .35 }) : null;
+const TEXT_TARGETS = ".when, .teams > div, h3, .eyebrow, .om-name, .spread > span > strong, .spread strong, .place-text > *, .tp strong, .who";
+export function textIn(root = document) {
+  if (reduced || !tio) return;
+  for (const box of root.querySelectorAll(".match-list > li, .grid > .card, .grid > a.card, .mini-games li, .tourn-people .tp")) {
+    if (box.dataset.tin) continue;
+    const ts = [...box.querySelectorAll(TEXT_TARGETS)].filter((t) => !t.closest(".minimap") && t.textContent.trim()).slice(0, 8);
+    if (!ts.length) continue;
+    box.dataset.tin = "1";
+    ts.forEach((t, k) => { t.classList.add("ti"); t.style.setProperty("--k", k); });
+    tio.observe(box);
+  }
+}
 export function letters(root = document) {
   if (reduced) return;
+  textIn(root);
   for (const el of root.querySelectorAll("h1:not(.grad), .section-title, .card > h2")) {
     if (el.dataset.ltrs) continue;
     el.dataset.ltrs = "1";
