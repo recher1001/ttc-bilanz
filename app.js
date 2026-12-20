@@ -1,7 +1,7 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=13";
 embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
@@ -225,14 +225,17 @@ const pill = (res, kind) => `<span class="pill ${kind || "open"}">${res ? esc(re
 function matchRow(m, { showTeam = false } = {}) {
   const r = ownResult(m);
   const home = isOwnSide(m, "home");
-  return `<li><a class="match" href="#/spiel/${encodeURIComponent(m.id)}">
+  const v = !r && placeOf(m);
+  return `<li><a class="match ${v ? "has-map" : ""}" href="#/spiel/${encodeURIComponent(m.id)}">
     <div class="when">${fmtDate(m.date)}<br>${esc(m.time || "")}</div>
     <div class="teams">
       ${showTeam || m.cup ? `<div class="meta">${m.cup ? `<span class="tag cup">🏆 Pokal</span> ` : ""}${showTeam ? `${esc(m.team.name)} · ${esc(m.cup ? m.competition || "Pokal" : m.team.league)}` : esc(m.competition || "")}</div>` : ""}
       <div class="${home ? "own" : ""}">${esc(m.home)}</div>
       <div class="${home ? "" : "own"}">${esc(m.away)}</div>
       ${m.status ? `<div class="meta">${esc(m.status)}</div>` : ""}
+      ${!r && v ? `<div class="meta place">📍 ${esc(placeShort(v))}</div>` : ""}
     </div>
+    ${!r && v ? miniMap(v) : ""}
     ${r ? pill(m.result, r.kind) : `<div style="text-align:right"><span class="pill open upcoming">${esc(untilText(m))}</span><div style="margin-top:.25rem">${favTag(m)}</div></div>`}
   </a></li>`;
 }
@@ -427,6 +430,7 @@ function viewMeDashboard(st, upcoming) {
       <div class="versus"><div class="side">${esc(next.home)}</div><div class="vs">VS</div><div class="side">${esc(next.away)}</div></div>
       <div class="next"><div><div class="countdown grad">${days <= 0 ? "Heute" : days === 1 ? "Morgen" : `${days} Tage`}</div><div class="muted small">bis zum Spiel</div></div>
       ${avg != null ? ring(avg, "🔮 Ø Chance", 96) : ""}</div>
+      ${placeOf(next) ? `<div class="next-place">${miniMap(placeOf(next))}<div><div class="small"><strong>📍 ${esc(placeShort(placeOf(next)))}</strong></div>${placeOf(next).name && placeOf(next).addr ? `<div class="small muted">${esc(placeOf(next).addr)}</div>` : ""}<a class="small" href="${esc(mapsHref(placeOf(next)))}" target="_blank" rel="noopener">In Google Maps öffnen ↗</a></div></div>` : ""}
       <div class="row" style="margin-top:.9rem"><a class="btn" href="#/spiel/${encodeURIComponent(next.id)}">Gegner-Check →</a><button class="btn" data-action="ics-mine">📅 Alle meine Spiele in Kalender</button></div>`;
   }
   return `<div class="bento" style="margin-bottom:1rem">
@@ -448,7 +452,8 @@ function viewMeDashboard(st, upcoming) {
 }
 
 function viewTeams() {
-  return `<h1>Mannschaften</h1>${teamCards()}`;
+  return `<h1>Mannschaften</h1>${teamCards()}
+    <a class="card all-opp reveal" href="#/gegner" style="margin-top:1rem"><div class="spread"><div><div class="eyebrow">Scouting</div><h3 style="margin:.2rem 0 0">⚔️ Alle Gegner ansehen</h3><div class="muted small">${teams().reduce((a, t) => a + (t.table || []).filter((r) => !r.own).length, 0)} Mannschaften · Ergebnisse, Bilanzen, gemeinsame Gegner</div></div><span class="btn primary">Öffnen →</span></div></a>`;
 }
 
 let teamTab = "tabelle";
@@ -576,7 +581,8 @@ function viewMatch(id) {
   const teamLink = (name, own) => (own ? `<a href="#/mannschaft/${m.team.id}" style="color:inherit">${esc(name)}</a>` : m.cup ? esc(name) : `<a href="${oppHref(m)}" style="color:inherit">${esc(name)} ↗</a>`);
   const head = `<div class="card hero-mini reveal" style="margin-bottom:1rem;padding:1.5rem"><div class="streaks"></div><div class="muted small center">${m.cup ? `<span class="tag cup">🏆 Pokal</span> ` : ""}${esc(m.team.name)} · ${esc(m.cup ? m.competition || "Pokal" : m.team.league)} · ${fmtDate(m.date, true)} ${esc(m.time || "")}</div>
     <div class="scoreline" style="margin-top:.6rem"><div class="team">${teamLink(m.home, ownHome)}</div>${m.result ? `<div class="score">${m.result.join(" : ")}</div>` : `<div class="score upcoming"><span>VS</span><small>${untilText(m)}</small></div>`}<div class="team">${teamLink(m.away, !ownHome)}</div></div>
-    ${m.status ? `<div class="center muted">${esc(m.status)}</div>` : ""}</div>`;
+    ${m.status ? `<div class="center muted">${esc(m.status)}</div>` : ""}
+    ${placeOf(m) ? `<div class="center" style="margin-top:.7rem"><span class="place-chip" data-maps="${esc(mapsHref(placeOf(m)))}" role="link">📍 ${esc(placeShort(placeOf(m)))}${placeOf(m).name && placeOf(m).addr ? ` <span class="muted">· ${esc(placeOf(m).addr)}</span>` : ""} <b>↗</b></span></div>` : ""}</div>`;
   if (r?.games?.length) {
     const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
     const idx = ttrIndex();
@@ -588,14 +594,15 @@ function viewMatch(id) {
         <div class="side ${g.winner === "home" ? "won" : ""}">${g.home.map((n) => link(n) + tt(n)).join(" / ")}</div>
         <div class="mid">${pill(g.result, (g.winner === "home") === ownHome ? "win" : "loss")}<div class="sets">${g.sets.join(" ")}</div><div class="sets">${run.join(":")}</div></div>
         <div class="side away ${g.winner === "away" ? "won" : ""}">${g.away.map((n) => tt(n) + " " + link(n)).join(" / ")}</div></div>`;
-    }).join("")}</section>${predictionCard(m)}</div>`;
+    }).join("")}</section>${predictionCard(m)}</div>${m.cup ? "" : `<div class="grid two" style="margin-top:1rem">${commonCard(m.team.id, opponentOf(m), true)}${placeCard(m)}</div>`}`;
   }
-  if (m.result) return head + `<div class="grid two"><div class="card empty">Für dieses Spiel liegt kein Spielbericht vor.</div>${predictionCard(m)}</div>`;
-  if (m.cup) return head + `<div class="grid two"><section class="card spec reveal"><h2>🏆 Pokalspiel</h2><p class="muted">Im Pokal wird mit anderer Aufstellung und anderem Spielsystem gespielt, deshalb gibt es hier keine Prognose. Das Ergebnis und die Einzel erscheinen automatisch, sobald gespielt wurde.</p>
+  if (m.result) return head + `<div class="grid two"><div class="card empty">Für dieses Spiel liegt kein Spielbericht vor.</div>${predictionCard(m)}</div>${placeCard(m)}`;
+  if (m.cup) return head + `<div class="grid two">${placeCard(m)}<section class="card spec reveal"><h2>🏆 Pokalspiel</h2><p class="muted">Im Pokal wird mit anderer Aufstellung und anderem Spielsystem gespielt, deshalb gibt es hier keine Prognose. Das Ergebnis und die Einzel erscheinen automatisch, sobald gespielt wurde.</p>
       <div class="row" style="margin-top:.9rem"><button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Termin in Kalender</button></div></section></div>`;
   return head + `<div class="grid two">${upcomingCard(m)}
     <section class="card reveal"><h2>Gegner-Check <a href="${oppHref(m)}">Mannschaft ansehen →</a></h2>${rosterTable(rosterOf(m.team.id, opponentOf(m)))}
-      <div class="row" style="margin-top:.9rem"><button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Termin in Kalender</button></div></section></div>`;
+      <div class="row" style="margin-top:.9rem"><button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Termin in Kalender</button></div></section></div>
+    <div class="grid two" style="margin-top:1rem">${placeCard(m)}${commonCard(m.team.id, opponentOf(m), true)}</div>`;
 }
 
 function rosterTable(roster) {
@@ -655,6 +662,9 @@ function viewOpponent(teamId, name) {
     <section class="card reveal"><h2>Direkte Duelle <span class="muted small">${duels.filter((d) => d.won).length}:${duels.filter((d) => !d.won).length}</span></h2>
       ${duels.length ? duels.map((d) => `<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--line)"><span>${S.club.players[nameKey(d.ours)] ? `<a href="#/spieler/${nameKey(d.ours)}">${esc(d.ours)}</a>` : esc(d.ours)} <span class="muted">vs</span> ${esc(d.theirs)}</span>${pill(d.res, d.won ? "win" : "loss")}</div>`).join("") : `<div class="muted">Noch keine Einzel gegen diese Mannschaft.</div>`}</section>
   </div>
+  <div class="grid two" style="margin-bottom:1rem">${commonCard(teamId, name)}${seasonCard(teamId, name)}</div>
+  ${(() => { const hv = resultsOf(teamId, name).find((x) => x.atHome && x.venue && S.club.venues?.[x.venue]); const v = hv && S.club.venues[hv.venue];
+    return v ? `<section class="card place-card reveal" style="margin-bottom:1rem"><h2>📍 Heimhalle von ${esc(name)}</h2><div class="place-row">${miniMap(v, true)}<div><div class="place-text"><strong>${esc(v.name || v.addr)}</strong>${v.name && v.addr ? `<span>${esc(v.addr)}</span>` : ""}${v.info ? `<span class="muted small">${esc(v.info)}</span>` : ""}</div><div class="row"><a class="btn" href="${esc(mapsHref(v))}" target="_blank" rel="noopener">🗺️ Google Maps</a>${v.maps ? `<a class="btn" href="${esc(v.maps)}" target="_blank" rel="noopener">🚗 Route</a>` : ""}</div></div></div></section>` : ""; })()}
   <section class="card reveal"><h2>Bilanzen von ${esc(name)}</h2>${rosterTable(roster)}</section>`;
 }
 
@@ -1049,6 +1059,94 @@ function untilText(m) {
 }
 const oppHref = (m) => `#/gegner/${m.team.id}/${encodeURIComponent(opponentOf(m))}`;
 
+// ------------------------------------------------------------------ Spielorte & Mini-Karten
+const OWN_VENUE = { name: "Grundschule an der Hanselmannstraße", addr: "Hanselmannstraße 45, 80809 München" };
+const ownClubId = () => (S.club?.club?.url || "").match(/club=(\d+)/)?.[1] || "14365";
+function placeOf(m) {
+  const v = m.venue && S.club?.venues?.[m.venue];
+  if (v && (v.addr || v.name)) return v;
+  if (m.team && isOwnSide(m, "home")) return S.club?.venues?.[ownClubId() + ":1"] || OWN_VENUE;
+  return null;
+}
+const placeLabel = (v) => [v.name, v.addr].filter(Boolean).join(", ");
+const placeShort = (v) => v.name || v.addr;
+const mapsHref = (v) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeLabel(v))}`;
+// Kartenkacheln (OpenStreetMap-Daten, Stil von CARTO) – passend zum Hell-/Dunkelmodus
+function miniMap(v, big = false) {
+  const lbl = esc(placeLabel(v));
+  if (v?.lat == null) return `<span class="minimap nomap ${big ? "big" : ""}" data-maps="${esc(mapsHref(v))}" role="link" aria-label="Karte: ${lbl}"><span class="mm-grid"></span><span class="mm-pin"></span></span>`;
+  const z = big ? 15 : 14, n = 2 ** z, rad = (v.lat * Math.PI) / 180;
+  const x = ((v.lon + 180) / 360) * n, y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+  const tx = Math.floor(x), ty = Math.floor(y), fx = x - tx, fy = y - ty;
+  const style = document.documentElement.dataset.theme === "light" ? "light_all" : "dark_all";
+  const xs = big ? [-2, -1, 0, 1, 2] : [0, fx < 0.5 ? -1 : 1], ys = big ? [-1, 0, 1] : [0, fy < 0.5 ? -1 : 1];
+  const tiles = xs.flatMap((dx) => ys.map((dy) => `<img alt="" loading="lazy" decoding="async" draggable="false" onerror="this.remove()" src="https://${"abcd"[(tx + dx + ty + dy) & 3]}.basemaps.cartocdn.com/${style}/${z}/${tx + dx}/${ty + dy}${big ? "@2x" : ""}.png" style="left:calc(50% + ${Math.round((dx - fx) * 256)}px);top:calc(50% + ${Math.round((dy - fy) * 256)}px)">`)).join("");
+  return `<span class="minimap ${big ? "big" : ""}" data-maps="${esc(mapsHref(v))}" role="link" aria-label="Karte: ${lbl} – in Google Maps öffnen"><span class="mm-tiles">${tiles}</span><span class="mm-pin"></span>${big ? `<span class="mm-attr">© OpenStreetMap · © CARTO</span>` : ""}</span>`;
+}
+function placeCard(m, title = "📍 Spielort") {
+  const v = placeOf(m);
+  if (!v) return "";
+  return `<section class="card place-card reveal"><h2>${title} <span class="tag">${isOwnSide(m, "home") ? "Heimspiel" : "Auswärts"}</span></h2>
+    ${miniMap(v, true)}
+    <div class="place-text"><strong>${esc(v.name || v.addr)}</strong>${v.name && v.addr ? `<span>${esc(v.addr)}</span>` : ""}${v.info ? `<span class="muted small">${esc(v.info)}</span>` : ""}</div>
+    <div class="row"><a class="btn primary" href="${esc(mapsHref(v))}" target="_blank" rel="noopener">🗺️ In Google Maps öffnen</a>${v.maps ? `<a class="btn" href="${esc(v.maps)}" target="_blank" rel="noopener">🚗 Route</a>` : ""}${!m.result && m.date >= today() ? `<button class="btn" data-action="ics-one" data-id="${esc(m.id)}">📅 Kalender</button>` : ""}</div></section>`;
+}
+
+// ------------------------------------------------------------------ Liga: alle Begegnungen (auch ohne uns)
+const kindOf = (r, home) => (!r ? null : r[0] === r[1] ? "draw" : (r[0] > r[1]) === home ? "win" : "loss");
+function resultsOf(teamId, name) {
+  return (team(teamId)?.group || []).filter((g) => g.home === name || g.away === name).map((g) => {
+    const home = g.home === name;
+    return { ...g, opp: home ? g.away : g.home, atHome: home, res: g.result ? (home ? g.result : [g.result[1], g.result[0]]) : null, kind: kindOf(g.result, home) };
+  });
+}
+function commonOpps(teamId, name) {
+  const t = team(teamId); if (!t) return [];
+  const ours = resultsOf(teamId, t.fullName).filter((x) => x.res), theirs = resultsOf(teamId, name).filter((x) => x.res);
+  const opps = [...new Set(ours.map((x) => x.opp))].filter((o) => o !== name && theirs.some((y) => y.opp === o));
+  const diff = (l) => l.reduce((a, x) => a + x.res[0] - x.res[1], 0) / l.length;
+  return opps.map((o) => { const a = ours.filter((x) => x.opp === o), b = theirs.filter((y) => y.opp === o); return { opp: o, ours: a, theirs: b, delta: diff(a) - diff(b) }; });
+}
+function commonSummary(list) {
+  if (!list.length) return null;
+  const d = list.reduce((a, x) => a + x.delta, 0) / list.length;
+  const better = list.filter((x) => x.delta > 0.5).length, worse = list.filter((x) => x.delta < -0.5).length;
+  return { d, better, worse, n: list.length, verdict: d > 1 ? "good" : d < -1 ? "bad" : "even" };
+}
+const teamLinkIn = (teamId, name) => { const t = team(teamId); return name === t?.fullName ? `<a href="#/mannschaft/${teamId}"><strong>${esc(name)}</strong></a>` : `<a href="#/gegner/${teamId}/${encodeURIComponent(name)}">${esc(name)}</a>`; };
+function commonCard(teamId, name, compact = false) {
+  const t = team(teamId), list = commonOpps(teamId, name), sum = commonSummary(list);
+  if (!sum) return `<section class="card reveal"><h2>🔗 Gemeinsame Gegner</h2><div class="muted">Noch keine Mannschaft, gegen die beide schon gespielt haben.</div></section>`;
+  const sgn = (x) => (x > 0 ? "+" : "") + (Math.round(x * 10) / 10).toString().replace(".", ",");
+  const txt = sum.verdict === "good" ? `Gegen gemeinsame Gegner sind <strong>wir</strong> im Schnitt <strong>${sgn(sum.d)} Spiele</strong> besser.` : sum.verdict === "bad" ? `Gegen gemeinsame Gegner ist <strong>${esc(name)}</strong> im Schnitt <strong>${sgn(-sum.d)} Spiele</strong> besser.` : "Gegen gemeinsame Gegner sind beide ungefähr gleich stark.";
+  const res = (l) => l.map((x) => `<a class="pill ${x.kind}" ${x.report ? `href="${esc(x.report)}" target="_blank" rel="noopener"` : ""} title="${x.atHome ? "Heim" : "Auswärts"}">${x.res.join(":")}</a>`).join(" ");
+  const rows = list.sort((a, b) => b.delta - a.delta).slice(0, compact ? 5 : 99).map((x) => `<tr><td>${teamLinkIn(teamId, x.opp)}</td><td class="c">${res(x.ours)}</td><td class="c">${res(x.theirs)}</td><td class="r"><span class="${x.delta > 0.5 ? "delta-up" : x.delta < -0.5 ? "delta-down" : "muted"}">${x.delta > 0.5 ? "▲" : x.delta < -0.5 ? "▼" : "="} ${sgn(x.delta)}</span></td></tr>`).join("");
+  return `<section class="card reveal common ${sum.verdict}"><h2>🔗 Gemeinsame Gegner <span class="muted small">${sum.n}</span></h2>
+    <div class="common-meter"><span class="cm-bar"><span style="--v:${Math.max(-1, Math.min(1, sum.d / 6))}"></span></span><span class="small muted">${esc(name)}</span><span class="small muted" style="text-align:right">wir</span></div>
+    <p style="margin:.4rem 0 .8rem">${txt} <span class="muted small">(${sum.better}× besser, ${sum.worse}× schlechter)</span></p>
+    <div class="table-wrap"><table class="common-t"><thead><tr><th>Gegner</th><th class="c">${esc(t.name)}</th><th class="c">${esc(name.length > 18 ? name.slice(0, 17) + "…" : name)}</th><th class="r">Δ</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted" style="margin-top:.6rem">Ergebnis antippen = Spielbericht bei click-TT. Δ = wie viele Spiele wir gegen diesen Gegner besser (▲) oder schlechter (▼) abgeschnitten haben als ${esc(name)}.</p></section>`;
+}
+function seasonCard(teamId, name) {
+  const l = resultsOf(teamId, name);
+  if (!l.length) return "";
+  const done = l.filter((x) => x.res), open = l.filter((x) => !x.res);
+  const c = (k) => done.filter((x) => x.kind === k).length;
+  const row = (x) => `<li><div class="match gm"><div class="when">${fmtDate(x.date)}<br>${esc(x.time || "")}</div>
+      <div class="teams"><div class="meta">${x.atHome ? "Heim" : "Auswärts"} gegen</div><div>${teamLinkIn(teamId, x.opp)}</div></div>
+      ${x.res ? (x.report ? `<a class="pill ${x.kind}" href="${esc(x.report)}" target="_blank" rel="noopener" title="Spielbericht bei click-TT">${x.res.join(":")} ↗</a>` : pill(x.res, x.kind)) : `<span class="pill open upcoming">${esc(untilText(x))}</span>`}</div></li>`;
+  return `<section class="card reveal"><h2>📊 Saison von ${esc(name)} <span class="muted small">${c("win")} S · ${c("draw")} U · ${c("loss")} N</span></h2>
+    <div class="form" style="margin-bottom:.6rem">${done.slice(-8).map((x) => `<span class="${x.kind === "win" ? "w" : x.kind === "loss" ? "l" : "d"}" title="${esc(x.opp)} ${x.res.join(":")}">${x.kind === "win" ? "S" : x.kind === "loss" ? "N" : "U"}</span>`).join("")}</div>
+    <ul class="match-list">${done.slice().reverse().map(row).join("")}</ul>
+    ${open.length ? `<details style="margin-top:.6rem"><summary class="small">Noch ${open.length} Spiele offen</summary><ul class="match-list">${open.map(row).join("")}</ul></details>` : ""}</section>`;
+}
+function viewAllOpponents() {
+  return `<h1>Alle Gegner</h1><p class="muted" style="margin-top:-.4rem">Jede Mannschaft aus unseren Ligen – mit allen Ergebnissen, Bilanzen und dem Vergleich über gemeinsame Gegner. Aktualisiert sich alle 15 Minuten.</p>
+    ${teams().map((t) => `<h2 class="section-title">${esc(t.name)} <span class="muted small" style="text-transform:none;letter-spacing:0">${esc(t.league)}</span></h2>
+      <div class="grid opp-grid">${(t.table || []).filter((r) => !r.own).map((r) => { const l = resultsOf(t.id, r.team).filter((x) => x.res).slice(-5);
+        return `<a class="card opp-mini reveal" href="#/gegner/${t.id}/${encodeURIComponent(r.team)}"><span class="rank ${r.rank <= 3 ? "r" + r.rank : ""}">${r.rank}</span><span class="om-name">${esc(r.team)}<small>${esc(r.points)} Punkte</small></span><span class="form">${l.map((x) => `<span class="${x.kind === "win" ? "w" : x.kind === "loss" ? "l" : "d"}">${x.kind === "win" ? "S" : x.kind === "loss" ? "N" : "U"}</span>`).join("")}</span></a>`; }).join("")}</div>`).join("")}`;
+}
+
 const notFound = () => `<div class="card empty">Nicht gefunden. <a href="#/">Zur Startseite</a></div>`;
 
 // ------------------------------------------------------------------ Kalender (.ics)
@@ -1070,7 +1168,7 @@ function downloadIcs(matches, name) {
     return ["BEGIN:VEVENT", `UID:${m.id}@ttc-bilanz`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
       `SUMMARY:${q(`${m.cup ? "🏆" : "🏓"} ${m.team.name}: ${m.home} – ${m.away}`)}`,
       `DESCRIPTION:${q(`${m.cup ? "Pokal · " + (m.competition || "") : m.team.league} · ${home ? "Heimspiel" : "Auswärtsspiel"}${m.time ? "" : " · Uhrzeit noch offen"}`)}`,
-      ...(home ? [`LOCATION:${q("Hanselmannstraße 45, 80809 München")}`] : []), "END:VEVENT"].join("\r\n");
+      ...(() => { const v = placeOf(m); return v ? [`LOCATION:${q(placeLabel(v))}`, ...(v.lat != null ? [`GEO:${v.lat};${v.lon}`] : [])] : []; })(), "END:VEVENT"].join("\r\n");
   });
   if (!ev.length) return toast("Keine anstehenden Termine.");
   toast(`📅 ${ev.length} Termin${ev.length > 1 ? "e" : ""} – Datei öffnen, um sie in den Kalender zu übernehmen.`);
@@ -1087,7 +1185,7 @@ function render() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const view = {
     "": () => viewHome(), mannschaften: viewTeams, mannschaft: () => viewTeam(parts[1], params.get("tab")),
-    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), halle: viewHall, turniere: viewTournaments, turnier: () => viewTournament(parts[1]), rechner: viewCalc,
+    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => (parts[1] ? viewOpponent(parts[1], parts[2]) : viewAllOpponents()), termine: () => viewDates(params), halle: viewHall, turniere: viewTournaments, turnier: () => viewTournament(parts[1]), rechner: viewCalc,
   }[parts[0] || ""] || notFound;
   const y = render.lastPath === path ? scrollY : 0;
   const changed = render.lastPath !== path;
@@ -1193,7 +1291,8 @@ search.addEventListener("input", () => {
   const hits = [
     ...Object.values(S.club?.players || {}).filter((p) => p.id.includes(q)).map((p) => ({ href: `#/spieler/${p.id}`, label: p.name, meta: `TTR ${liveOf(p.id) ?? "–"} · ${p.teams.map((t) => team(t)?.name).join(", ")}` })),
     ...teams().filter((t) => nameKey(t.name + " " + t.league).includes(q)).map((t) => ({ href: `#/mannschaft/${t.id}`, label: t.name, meta: t.league })),
-  ].slice(0, 8);
+    ...teams().flatMap((t) => (t.table || []).filter((r) => !r.own && nameKey(r.team).includes(q)).map((r) => ({ href: `#/gegner/${t.id}/${encodeURIComponent(r.team)}`, label: r.team, meta: `Gegner · ${t.name}` }))),
+  ].slice(0, 10);
   results.innerHTML = hits.map((h, i) => `<a href="${h.href}" class="${i ? "" : "active"}"><span>${esc(h.label)}</span><span class="muted small">${esc(h.meta)}</span></a>`).join("") || `<div class="empty">Nichts gefunden</div>`;
   results.hidden = false;
 });
@@ -1204,6 +1303,13 @@ search.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search.focus(); search.select(); } });
 results.addEventListener("click", () => { search.value = ""; results.hidden = true; });
 document.addEventListener("click", (e) => { if (!e.target.closest(".search")) results.hidden = true; });
+
+document.addEventListener("click", (e) => {
+  const mm = e.target.closest("[data-maps]");
+  if (!mm) return;
+  e.preventDefault(); e.stopPropagation();
+  window.open(mm.dataset.maps, "_blank", "noopener");
+}, true);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 load(true);

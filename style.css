@@ -719,3 +719,85 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 .seg.scroll::-webkit-scrollbar { display: none; }
 .seg.scroll button { flex: none; white-space: nowrap; }
 @media (max-width: 600px) { .seg.scroll { display: flex !important; grid-template-columns: none !important; } }
+
+/* ------------------------------------------------ Menü: Symbole auch auf iPad und PC */
+@media (min-width: 761px) {
+  .tabs a { display: inline-flex; align-items: center; gap: .4rem; }
+  .tabs a .ico { display: inline-block; font-size: 1.05em; line-height: 1; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  .tabs a:hover .ico { transform: translateY(-2px) rotate(-8deg) scale(1.12); }
+  .tabs a.active .ico { transform: scale(1.1); }
+}
+@media (min-width: 761px) and (max-width: 960px) {
+  .tabs a { font-size: 0; gap: 0; padding: .5rem .62rem; }
+  .tabs a .ico { font-size: 1.2rem; }
+}
+
+/* ------------------------------------------------ Mini-Karten */
+.minimap { position: relative; display: block; overflow: hidden; border-radius: 12px; cursor: pointer; flex: none; isolation: isolate;
+  width: 64px; height: 64px; background: #101016; box-shadow: inset 0 0 0 1px var(--line2), 0 4px 14px rgba(0, 0, 0, .35); }
+.minimap.big { width: 100%; height: clamp(170px, 28vw, 240px); border-radius: 16px; margin: .2rem 0 .9rem; }
+.minimap .mm-tiles { position: absolute; inset: 0; transition: transform 1.2s cubic-bezier(.2, .7, .2, 1); }
+.minimap img { position: absolute; width: 256px; height: 256px; max-width: none; user-select: none; pointer-events: none; opacity: 0; animation: tilein .7s ease forwards .15s; }
+.minimap:not(.big) img { width: 256px; height: 256px; }
+@keyframes tilein { to { opacity: 1; } }
+.minimap::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 35%, rgba(6, 6, 9, .55) 100%), repeating-linear-gradient(0deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 3px); }
+.minimap::after { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--club) 35%, transparent), inset 0 0 22px color-mix(in srgb, var(--club) 18%, transparent); transition: box-shadow .3s; }
+.minimap:hover .mm-tiles, .match:hover .minimap .mm-tiles { transform: scale(1.12); }
+.minimap:hover::after { box-shadow: inset 0 0 0 1.5px var(--club-accent), inset 0 0 30px color-mix(in srgb, var(--club) 35%, transparent); }
+.minimap .mm-pin { position: absolute; left: 50%; top: 50%; z-index: 4; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--club-accent); box-shadow: 0 0 0 2px #fff, 0 0 14px var(--club); }
+.minimap .mm-pin::before, .minimap .mm-pin::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--club-accent); animation: pinpulse 2.2s ease-out infinite; }
+.minimap .mm-pin::after { animation-delay: 1.1s; }
+.minimap.big .mm-pin { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+@keyframes pinpulse { from { transform: scale(.4); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
+.minimap .mm-attr { position: absolute; right: 6px; bottom: 4px; z-index: 5; font-size: .6rem; color: rgba(255, 255, 255, .6); text-shadow: 0 1px 2px #000; }
+.minimap.nomap .mm-grid { position: absolute; inset: -20%; background: linear-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px) 0 0 / 14px 14px, linear-gradient(90deg, rgba(255, 255, 255, .06) 1px, transparent 1px) 0 0 / 14px 14px;
+  transform: perspective(200px) rotateX(35deg); animation: gridpan 6s linear infinite; }
+@keyframes gridpan { to { background-position: 0 14px, 14px 0; } }
+.match.has-map { grid-template-columns: 4.5rem 1fr auto auto; }
+.match .meta.place { color: var(--muted); }
+@media (max-width: 760px) { .match.has-map { grid-template-columns: 3.9rem 1fr auto auto; gap: .55rem; } .match .minimap { width: 52px; height: 52px; border-radius: 10px; } }
+.place-text { display: grid; gap: .15rem; margin-bottom: .8rem; }
+.place-text strong { font-size: 1.05rem; }
+.place-row { display: grid; grid-template-columns: minmax(0, 1.3fr) 1fr; gap: 1.2rem; align-items: center; }
+.place-row .minimap.big { margin: 0; }
+@media (max-width: 700px) { .place-row { grid-template-columns: 1fr; } }
+.next-place { display: flex; gap: .8rem; align-items: center; margin-top: .9rem; padding: .6rem; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+:root[data-theme="light"] .minimap { background: #e9e6ec; box-shadow: inset 0 0 0 1px var(--line2), 0 3px 10px rgba(20, 16, 28, .12); }
+:root[data-theme="light"] .minimap::before { background: radial-gradient(circle at 50% 50%, transparent 45%, rgba(255, 255, 255, .35) 100%); }
+
+/* ------------------------------------------------ Gemeinsame Gegner + alle Gegner */
+.common-meter { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem .5rem; margin: .2rem 0 .2rem; }
+.cm-bar { grid-column: 1 / -1; position: relative; height: 10px; border-radius: 10px; background: linear-gradient(90deg, color-mix(in srgb, var(--loss) 30%, transparent), var(--line) 50%, color-mix(in srgb, var(--win) 30%, transparent)); overflow: hidden; }
+.cm-bar::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: var(--line2); }
+.cm-bar span { position: absolute; top: 1px; bottom: 1px; width: 8px; margin-left: -4px; border-radius: 8px; background: #fff; box-shadow: 0 0 12px var(--club-accent);
+  left: calc(50% + var(--v) * 46%); animation: cmslide 1.1s cubic-bezier(.2, .9, .2, 1) both .2s; }
+@keyframes cmslide { from { left: 50%; } }
+.common.good .cm-bar span { box-shadow: 0 0 14px var(--win); }
+.common.bad .cm-bar span { box-shadow: 0 0 14px var(--loss); }
+.common-t td a.pill { text-decoration: none; }
+.common-t td { vertical-align: middle; }
+.opp-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.opp-mini { display: flex !important; align-items: center; gap: .7rem; padding: .8rem 1rem; }
+.opp-mini .om-name { flex: 1; min-width: 0; display: grid; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opp-mini .om-name small { font-weight: 500; color: var(--muted); }
+.match.gm { grid-template-columns: 4.5rem 1fr auto; }
+.match.gm a.pill { text-decoration: none; }
+@media (max-width: 760px) { .match.gm { grid-template-columns: 3.9rem 1fr auto; } }
+.all-opp:hover .btn.primary { transform: translateX(4px); }
+.opp-mini { display: grid !important; grid-template-columns: auto 1fr; grid-template-rows: auto auto; gap: .35rem .7rem; }
+.opp-mini .rank { grid-row: 1 / 3; align-self: center; }
+.opp-mini .form { grid-column: 2; }
+.opp-mini .form span { width: 19px; height: 19px; font-size: .6rem; }
+.place-chip { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; padding: .4rem .8rem; border-radius: 999px; cursor: pointer; font-size: .85rem; font-weight: 600;
+  background: color-mix(in srgb, var(--club) 14%, transparent); border: 1px solid color-mix(in srgb, var(--club) 35%, transparent); transition: transform .2s, background .2s; }
+.place-chip:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--club) 24%, transparent); }
+.place-chip b { color: var(--club-accent); }
+@media (max-width: 600px) { .place-chip { font-size: .78rem; flex-wrap: wrap; justify-content: center; } }
+@media (max-width: 760px) {
+  .match.has-map { grid-template-columns: 3.9rem 1fr auto; grid-template-rows: auto auto; row-gap: .35rem; }
+  .match.has-map .when { grid-column: 1; grid-row: 1; }
+  .match.has-map .teams { grid-column: 2; grid-row: 1 / 3; }
+  .match.has-map > :last-child { grid-column: 3; grid-row: 1 / 3; }
+  .match.has-map .minimap { grid-column: 1; grid-row: 2; width: 3.9rem; height: 2.7rem; border-radius: 9px; }
+}

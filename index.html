@@ -10,7 +10,14 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="logo.png" type="image/png">
   <link rel="apple-touch-icon" href="logo.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=13">
+  <style>
+    /* Ladebildschirm: Grundform direkt hier, damit er nie ungestylt erscheint */
+    #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #000; transition: opacity .45s, visibility .45s; }
+    #boot img { width: 96px; height: 96px; }
+    #boot .b-in { display: grid; justify-items: center; gap: 1rem; color: #fff; font: 700 .9rem system-ui, sans-serif; letter-spacing: .3em; text-transform: uppercase; }
+    #boot.done { opacity: 0; visibility: hidden; pointer-events: none; }
+  </style>
   <script>
     // Farbschema vor dem ersten Zeichnen setzen, damit nichts aufblitzt.
     document.documentElement.dataset.theme = localStorage.getItem("ttc.theme") ||
@@ -70,6 +77,10 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="app.js" type="module"></script>
+  <script src="app.js?v=13" type="module"></script>
+  <script>
+    // Sicherung: Ladebildschirm verschwindet spätestens nach 4 Sekunden
+    setTimeout(function () { var b = document.getElementById("boot"); if (b) { b.classList.add("done"); setTimeout(function () { b.remove(); }, 600); } }, 4000);
+  </script>
 </body>
 </html>
