@@ -1,7 +1,7 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=16";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=17";
 embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
@@ -436,7 +436,7 @@ function viewMeDashboard(st, upcoming) {
   }
   return `<div class="bento" style="margin-bottom:1rem">
     <section class="span-4 reveal">${playerCard(st)}</section>
-    <section class="card span-8 reveal"><div class="spread"><div><div class="eyebrow">Dein Bereich</div><h2 style="font-size:1.5rem;margin:.2rem 0">${esc(me.name)}</h2></div>
+    <section class="card span-8 reveal me-card" data-href="#/spieler/${me.id}" title="Zu deinem Profil"><div class="spread"><div><div class="eyebrow">Dein Bereich</div><h2 style="font-size:1.5rem;margin:.2rem 0">${esc(me.name)}</h2><a class="btn primary small-btn" href="#/spieler/${me.id}">👤 Mein Profil öffnen →</a></div>
         <div class="center">${ttrBox(me.id)}</div></div>
       <div class="row" style="gap:1.25rem;margin:.75rem 0 1rem;align-items:center">${ring(st.quote, "Siegquote")}
         <div class="kpis" style="flex:1;min-width:240px">
@@ -1234,7 +1234,7 @@ app.addEventListener("change", (e) => {
   }
 });
 app.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],[data-plan],[data-tage],tr[data-href]");
+  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],[data-plan],[data-tage],tr[data-href],.card[data-href]");
   if (!t) return;
   if (t.dataset.tab) { teamTab = t.dataset.tab; return render(); }
   if (t.dataset.filter) { termFilter = t.dataset.filter; return render(); }

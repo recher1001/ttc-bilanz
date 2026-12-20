@@ -189,6 +189,10 @@ export function confetti() {
 }
 
 // ------------------------------------------------------------------ Überschriften: Buchstaben fliegen herein
+// eigener Beobachter: startet erst, wenn die Überschrift wirklich gut sichtbar ist
+const lio = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
+  for (const e of es) if (e.isIntersecting) { e.target.classList.add("go"); lio.unobserve(e.target); }
+}, { rootMargin: "0px 0px -18% 0px", threshold: .9 }) : null;
 export function letters(root = document) {
   if (reduced) return;
   for (const el of root.querySelectorAll("h1:not(.grad), .section-title, .card > h2")) {
@@ -203,13 +207,14 @@ export function letters(root = document) {
         if (!part) continue;
         if (/^\s+$/.test(part)) { frag.append(document.createTextNode(part)); continue; }
         const w = document.createElement("span"); w.className = "lw"; w.setAttribute("aria-hidden", "true");
-        for (const ch of part) { const l = document.createElement("i"); l.textContent = ch; l.style.setProperty("--i", Math.min(i++, 28)); w.append(l); }
+        for (const ch of part) { const l = document.createElement("i"); l.textContent = ch; l.style.setProperty("--i", Math.min(i++, 30)); w.append(l); }
         frag.append(w);
       }
       const label = document.createElement("span"); label.className = "sr-only"; label.textContent = node.textContent;
       frag.append(label);
       node.replaceWith(frag);
     }
+    lio ? lio.observe(el) : el.classList.add("go");
   }
 }
 

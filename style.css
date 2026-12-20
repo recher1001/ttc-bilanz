@@ -853,3 +853,19 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 /* OpenStreetMap-Kacheln: im Dunkelmodus abgedunkelt, im Hellmodus original */
 .minimap .mm-tiles { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.55); }
 :root[data-theme="light"] .minimap .mm-tiles { filter: saturate(.85); }
+
+/* Buchstaben: deutlicher und länger, Start erst wenn die Überschrift sichtbar ist */
+.reveal:not(.in) .lw i, [data-ltrs]:not(.go) .lw i { opacity: 0; }
+.reveal.in .lw i { animation: none; }
+[data-ltrs].go .lw i { animation: ltrfly .9s cubic-bezier(.18, .9, .25, 1.12) both; animation-delay: calc(var(--i) * 38ms + 80ms); }
+@keyframes ltrfly {
+  0% { opacity: 0; transform: translate3d(-.5em, 1.1em, 0) rotate(-24deg) scale(.4); filter: blur(4px); color: var(--club-accent); }
+  55% { opacity: 1; filter: blur(0); color: var(--club-accent); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+.section-title.go .lw i { text-shadow: 0 0 0 transparent; }
+@media (prefers-reduced-motion: reduce) { [data-ltrs] .lw i { animation: none !important; opacity: 1 !important; } }
+/* „Dein Bereich“ antippbar */
+.me-card { cursor: pointer; }
+.me-card:hover { border-color: color-mix(in srgb, var(--club) 45%, transparent); }
+.me-card .small-btn { margin-top: .5rem; padding: .45rem .9rem; font-size: .85rem; min-height: 0; }

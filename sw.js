@@ -1,6 +1,6 @@
 // Offline-Unterstützung: App-Dateien aus dem Cache, Daten immer zuerst frisch aus dem Netz.
-const CACHE = "ttc-bilanz-v16";
-const SHELL = ["./", "index.html", "style.css?v=16", "app.js?v=16", "logo.png", "manifest.webmanifest", "fx.js?v=16", "fonts/chakra-600.woff2", "fonts/chakra-700.woff2"];
+const CACHE = "ttc-bilanz-v17";
+const SHELL = ["./", "index.html", "style.css?v=17", "app.js?v=17", "logo.png", "manifest.webmanifest", "fx.js?v=17", "fonts/chakra-600.woff2", "fonts/chakra-700.woff2"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
