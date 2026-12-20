@@ -185,7 +185,7 @@ async function load(initial = false) {
     const club = await getJSON("data/club.json");
     if (!initial && club.generated === S.club?.generated) return updateStatus();
     const [reports, history, status, tourn] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null), getJSON("data/tournaments.json").catch(() => null)]);
-    S.tourn = Object.values(tourn?.tournaments || {}).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    S.tourn = Object.values(tourn?.tournaments || {}).filter((t) => t.competitions?.some((c) => c.ours?.length)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     const sb = $("#status-banner");
     sb.hidden = !status || status.ok;
     if (status && !status.ok) sb.innerHTML = status.login === "rejected"

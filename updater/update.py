@@ -769,13 +769,18 @@ def update_tournaments(f, club_nr, now, own_keys):
             raise
         except Exception as e:
             print("  Turnierkalender übersprungen:", mth, e)
-    budget = [45]  # höchstens so viele Turnierseiten pro Lauf
+    budget = [40]  # höchstens so viele Turnierseiten pro Lauf
     lo, hi = (today - dt.timedelta(days=42)).isoformat(), (today + dt.timedelta(days=28)).isoformat()
-    for row in {r["id"]: r for r in rows}.values():
+    iso_today = today.isoformat()
+
+    def prio(r):  # laufende zuerst, dann die jüngsten, kommende zuletzt
+        end = r["dateTo"] or r["date"] or ""
+        return (0 if (r["date"] or "") <= iso_today <= end else 1 if end < iso_today else 2, "" if end >= iso_today else "~" + str(10**9 - int(end.replace("-", "") or 0)), r["date"] or "")
+    for row in sorted({r["id"]: r for r in rows}.values(), key=prio):
         if not row["date"] or not (lo <= (row["dateTo"] or row["date"]) and row["date"] <= hi):
             continue
-        # nur Turniere in Oberbayern oder bayernweit (Anreise aus München realistisch)
-        if not re.search(r"Oberbayern|Bayerisch|Bayern", row["region"] + " " + row["text"]):
+        # nur Turniere in Oberbayern oder vom Landesverband (Anreise aus München realistisch)
+        if not re.search(r"Oberbayern", row["region"]) and "Bayerischer Tischtennis-Verband" not in row["text"]:
             continue
         old = cache["tournaments"].get(row["id"])
         end = row["dateTo"] or row["date"]
@@ -786,7 +791,7 @@ def update_tournaments(f, club_nr, now, own_keys):
             if done or (not live and age < dt.timedelta(hours=20)):
                 continue
         if budget[0] <= 0:
-            break
+            continue
         try:
             budget[0] -= 1
             d = f.get(f.absolute(row["url"]))
@@ -843,7 +848,9 @@ def update_tournaments(f, club_nr, now, own_keys):
             cache["tournaments"][row["id"]] = {
                 "id": row["id"], "name": re.sub(r"\s+", " ", title), "date": row["date"], "dateTo": row["dateTo"], "region": row["region"],
                 "url": f.absolute(row["url"]), "competitions": out_comps, "fetched": now.isoformat(timespec="seconds"),
-                "final": end < today.isoformat() and all(c["hasResults"] for c in out_comps)}
+                "final": end < today.isoformat() and all(c["hasResults"] for c in out_comps) and budget[0] > 0}
+            if budget[0] <= 0:  # unvollständig: beim nächsten Lauf erneut
+                cache["tournaments"][row["id"]]["fetched"] = (now - dt.timedelta(days=2)).isoformat(timespec="seconds")
             print(f"• Turnier {title[:60]}: {sum(len(c['ours']) for c in out_comps)} Vereinsspieler", flush=True)
         except Blocked:
             raise
@@ -936,6 +943,8 @@ def run(cfg, dry_run=False):
     ttr = club_ttr(own_id, 1) if own_id else {}
     for line in TTR_MISSING:
         print("  ohne Q-TTR:", line, flush=True)
+    if TTR_MISSING:
+        RUN_NOTES.append("ohne Q-TTR: " + " ### ".join(TTR_MISSING[:4])[:1500])
 
     reports = {}
     opponents = {}
