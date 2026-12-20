@@ -459,7 +459,7 @@ def parse_report(soup):
     """Einzelergebnisse eines Spielberichts."""
     for t in read_tables(soup):
         h = t["headers"]
-        set_cols = [i for i, hh in enumerate(h) if re.fullmatch(r"\d\.?", hh)]
+        set_cols = [i for i, hh in enumerate(h) if re.fullmatch(r"\d\.?(\s*Satz)?", hh)]
         sets_c = find_col(h, r"^Sätze|^Saetze")
         if not set_cols or sets_c is None:
             continue
@@ -470,7 +470,7 @@ def parse_report(soup):
         home_c, away_c = player_cols[-2], player_cols[-1]
         games = []
         for r in t["rows"]:
-            label = cell(r, 0)["plain"]
+            label = re.sub(r"^(D\d)-D\d$", r"\1", cell(r, 0)["plain"])
             res = pair(cell(r, sets_c)["plain"])
             if not res:
                 continue
@@ -589,6 +589,11 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
                 champs.append(c)
         if "clubInfoDisplay" in f.final_url:
             club_link = f.final_url
+        ids = [query_param(a["href"], "club") for a in s.find_all("a", href=True)
+               if re.search(r"/(clubMeetings|clubMemberRoles|clubOffersDisplay|clubTeams|clubPools)\?", a["href"])]
+        ids = [i for i in ids if i]
+        if ids and not club_link:
+            club_link = CT + "clubInfoDisplay?club=" + max(set(ids), key=ids.count)
         for href, text, _ in links_with(s, "clubInfoDisplay"):
             if not club_link and (is_own(text) or not text):
                 club_link = f.absolute(href)
@@ -605,7 +610,7 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
             for page in pages:
                 for href, text, a in links_with(page, "teamPortrait"):
                     key = (query_param(href, "teamtable"), query_param(href, "championship"))
-                    if key in seen:
+                    if key in seen or "pokal" in (key[1] or "").lower():
                         continue
                     seen.add(key)
                     tr = a.find_parent("tr")
@@ -704,19 +709,34 @@ def run(cfg, dry_run=False):
         raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
     print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
 
-    # Mannschaftsmeldungen mit TTR-Werten
-    ttr = {}
-    pool_links = []
-    for page in pages:
-        pool_links += [h for h, _, _ in links_with(page, "clubPools")]
-    for href in dict.fromkeys(pool_links):
+    # Mannschaftsmeldungen mit Q-TTR-Werten (eigener Verein täglich, Gegner wöchentlich neu)
+    ttr_cache = load_json(DATA / "ttr_clubs.json", {"clubs": {}, "teams": {}})
+    refreshed = [0]
+
+    def club_ttr(club_id, max_age_days, page=None):
+        entry = ttr_cache["clubs"].get(club_id)
+        if entry and now - dt.datetime.fromisoformat(entry["fetched"]) < dt.timedelta(days=max_age_days):
+            return entry["ttr"]
+        if refreshed[0] >= 15 and entry:  # pro Lauf nur einen Teil auffrischen
+            return entry["ttr"]
+        refreshed[0] += 1
+        out = {}
         try:
-            for k, v in parse_ttr_lists(f.get(href)).items():
-                ttr.setdefault(k, {}).update(v)
+            page = page or f.get(CT + "clubInfoDisplay?club=" + club_id)
+            links = [h for h, _, _ in links_with(page, "clubPools")]
+            for href in dict.fromkeys(links):
+                for k, v in parse_ttr_lists(f.get(href)).items():
+                    out.setdefault(k, {}).update(v)
         except Blocked:
             raise
         except Exception as e:  # eine fehlende Meldung soll den Lauf nicht abbrechen
-            print("  Mannschaftsmeldung übersprungen:", e)
+            print("  Mannschaftsmeldung übersprungen:", club_id, e)
+            return entry["ttr"] if entry else {}
+        ttr_cache["clubs"][club_id] = {"fetched": now.isoformat(timespec="seconds"), "ttr": out}
+        return out
+
+    own_id = query_param(club_url, "club") if "clubInfoDisplay" in club_url else None
+    ttr = club_ttr(own_id, 1, pages[0] if pages else None) if own_id else {}
 
     reports = {}
     opponents = {}
@@ -766,13 +786,28 @@ def run(cfg, dry_run=False):
             for r in table:
                 if r.get("own") or not r.get("url") or r["team"] in opponents.get(team_id, {}):
                     continue
-                if r["team"] in roster_cache.get(team_id, {}):
-                    opponents.setdefault(team_id, {})[r["team"]] = roster_cache[team_id][r["team"]]
-                    continue
+                if r["team"] in roster_cache.get(team_id, {}) and r["team"] in ttr_cache["teams"]:
+                    roster = roster_cache[team_id][r["team"]]
+                else:
+                    try:
+                        page = f.get(r["url"])
+                        roster = parse_bilanz(page)
+                        info = next((t for t in page.find_all("table") if re.match(r"\s*Verein", t.get_text(" ", strip=True))), None)
+                        cid = next((query_param(h, "club") for h, _, _ in links_with(info, "clubInfoDisplay")), None) if info else None
+                        if cid:
+                            ttr_cache["teams"][r["team"]] = cid
+                    except Blocked:
+                        raise
+                    except Exception as e:
+                        print("  Gegner übersprungen:", r["team"], e)
+                        continue
+                cid = ttr_cache["teams"].get(r["team"])
+                opp_ttr = club_ttr(cid, 7) if cid else {}
                 try:
-                    roster = parse_bilanz(f.get(r["url"]))
                     for p in roster:
                         p["id"] = name_key(p["name"])
+                        q = opp_ttr.get(p["id"], {})
+                        p["ttr"] = p.get("ttr") or q.get("q") or q.get("now")
                     opponents.setdefault(team_id, {})[r["team"]] = roster
                 except Blocked:
                     raise
@@ -807,6 +842,8 @@ def run(cfg, dry_run=False):
             if not h or h[-1][1] != cp["ttr"]:
                 h.append([today, cp["ttr"]])
 
+    if not dry_run:
+        (DATA / "ttr_clubs.json").write_text(json.dumps(ttr_cache, ensure_ascii=False, separators=(",", ":")), "utf-8")
     club_json = {
         "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "demo": False,
