@@ -107,14 +107,15 @@ class Fetcher:
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=40) as r:
+                    self.final_url = r.geturl()
                     raw = r.read()
                     charset = r.headers.get_content_charset() or "utf-8"
                 break
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403, 429):
                     raise Blocked(f"HTTP {e.code} für {url}") from e
-                if attempt == 2:
-                    raise
+                if e.code == 404 or attempt == 2:
+                    raise RuntimeError(f"HTTP {e.code} für {url} (gelandet auf {e.geturl()})") from e
             except urllib.error.URLError:
                 if attempt == 2:
                     raise
@@ -362,6 +363,20 @@ def parse_ttr_lists(soup):
     return out
 
 
+def diagnose(f: Fetcher) -> str:
+    """Kurzer Blick auf die Startseite von click-TT: wohin leitet sie weiter, welche Links gibt es?"""
+    out = []
+    for url in ("https://bttv.click-tt.de/", "https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/"):
+        try:
+            soup = f.get(url)
+            links = [h for h, _, _ in [(a["href"], "", None) for a in soup.find_all("a", href=True)]
+                     if re.search(r"club|verein|WebObjects|wa/", h, re.I)][:12]
+            out.append(f"{url} -> {getattr(f, 'final_url', '?')} '{norm(soup.title.get_text()) if soup.title else ''}' links={links}")
+        except Exception as e:
+            out.append(f"{url} -> {e}")
+    return " || ".join(out)[:1500]
+
+
 # ---------------------------------------------------------------- Hauptablauf
 
 def load_json(path: Path, default):
@@ -390,7 +405,10 @@ def run(cfg, dry_run=False):
     old_reports = load_json(DATA / "reports.json", {})
     history = load_json(DATA / "history.json", {})
 
-    club = f.get(club_url)
+    try:
+        club = f.get(club_url)
+    except RuntimeError as e:
+        raise RuntimeError(f"{e} | Diagnose: {diagnose(f)}") from e
     pages = [club]
     for href, _, _ in links_with(club, "clubTeams")[:1]:
         pages.append(f.get(href))
@@ -573,7 +591,7 @@ def main():
         raise
     except Exception as e:  # unerwarteter Fehler beim Auslesen: festhalten, alte Daten behalten
         import traceback
-        write_status(False, f"Fehler: {type(e).__name__}: {e}"[:300])
+        write_status(False, f"Fehler: {type(e).__name__}: {e}"[:1800])
         traceback.print_exc()
         if not os.environ.get("GITHUB_ACTIONS"):
             raise
