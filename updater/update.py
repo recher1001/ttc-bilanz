@@ -714,7 +714,8 @@ def parse_tournament_rows(soup):
             name_cell = r[1] if len(r) > 1 else r[0]
             out.append({"id": query_param(link, "tournament"), "url": link, "date": iso[0] if iso else None,
                         "dateTo": iso[-1] if iso else None, "text": name_cell["plain"],
-                        "region": r[2]["plain"] if len(r) > 2 else "", "ages": r[4]["plain"] if len(r) > 4 else ""})
+                        "region": r[2]["plain"] if len(r) > 2 else "", "open": r[3]["plain"] if len(r) > 3 else "",
+                        "ages": r[4]["plain"] if len(r) > 4 else ""})
     return out
 
 
@@ -761,6 +762,7 @@ def update_tournaments(f, club_nr, now, own_keys):
     months.add(prev)
     nxt = (today.replace(day=28) + dt.timedelta(days=5)).replace(day=1)
     months.add(nxt)
+    months.add((nxt.replace(day=28) + dt.timedelta(days=5)).replace(day=1))
     rows = []
     for mth in sorted(months):
         try:
@@ -769,8 +771,8 @@ def update_tournaments(f, club_nr, now, own_keys):
             raise
         except Exception as e:
             print("  Turnierkalender übersprungen:", mth, e)
-    budget = [40]  # höchstens so viele Turnierseiten pro Lauf
-    lo, hi = (today - dt.timedelta(days=42)).isoformat(), (today + dt.timedelta(days=28)).isoformat()
+    budget = [60]  # höchstens so viele Turnierseiten pro Lauf
+    lo, hi = (today - dt.timedelta(days=42)).isoformat(), (today + dt.timedelta(days=70)).isoformat()
     iso_today = today.isoformat()
 
     def prio(r):  # laufende zuerst, dann die jüngsten, kommende zuletzt
@@ -783,6 +785,8 @@ def update_tournaments(f, club_nr, now, own_keys):
         if not re.search(r"Oberbayern", row["region"]) and "Bayerischer Tischtennis-Verband" not in row["text"]:
             continue
         old = cache["tournaments"].get(row["id"])
+        if old and "ages" not in old:  # altes Format ohne Anmeldedaten: neu laden
+            old = None
         end = row["dateTo"] or row["date"]
         if old:
             age = now - dt.datetime.fromisoformat(old["fetched"])
@@ -796,6 +800,15 @@ def update_tournaments(f, club_nr, now, own_keys):
             budget[0] -= 1
             d = f.get(f.absolute(row["url"]))
             title = norm((d.find("h1") or d).get_text(" ", strip=True))
+            links = [(f.absolute(a["href"]), norm(a.get_text(" ", strip=True))) for a in d.find_all("a", href=True)]
+            pdf = next((h for h, x in links if "TournamentReportFOP" in h and "type=2" not in h), None)
+            signup = next((h for h, x in links if re.search(r"anmeld|meldung|registr|nennung", x + " " + h, re.I)
+                           and "TournamentReportFOP" not in h and "tournamentPlayerList" not in h), None)
+            web = next((h for h, x in links if h.startswith("http") and "click-tt.de" not in h and "bttv.de" not in h
+                        and not re.search(r"facebook|instagram|twitter|youtube|nuliga|mytischtennis\.de/?$", h)), None)
+            info_text = norm(d.get_text(" ", strip=True))
+            m_dead = re.search(r"Meldeschluss[:\s]*([0-9.]+\s*[0-9:]*\s*(Uhr)?)", info_text)
+            m_place = re.search(r"(Austragungsort|Spiellokal|Halle)[:\s]+(.{5,90}?)(?=\s(?:Veranstalter|Ausrichter|Turnierleitung|Meldeschluss|Konkurrenzen|Startgeld|Kontakt)\b|$)", info_text)
             comps = []
             for t in read_tables(d):
                 if "Konkurrenzen" not in t["headers"]:
@@ -805,10 +818,10 @@ def update_tournaments(f, club_nr, now, own_keys):
                     res = next((x for c in r for x in c["links"] if "tournamentMatchesReport" in x), None)
                     if pl:
                         comps.append({"name": r[0]["plain"], "class": r[1]["plain"] if len(r) > 1 else "", "when": r[3]["plain"] if len(r) > 3 else "",
-                                      "pl": pl, "res": res, "id": query_param(pl, "competition")})
+                                      "open": r[2]["plain"] if len(r) > 2 else "", "pl": pl, "res": res, "id": query_param(pl, "competition")})
             out_comps = []
             # Während des Turniers nur die Konkurrenzen mit Vereinsspielern neu laden (spart Seitenabrufe)
-            if old and now - dt.datetime.fromisoformat(old["fetched"]) < dt.timedelta(hours=20):
+            if old and row["date"] <= today.isoformat() and now - dt.datetime.fromisoformat(old["fetched"]) < dt.timedelta(hours=20):
                 known = {c["id"] for c in old["competitions"]}
                 comps = [c for c in comps if c["id"] in known]
             for c in comps:
@@ -831,7 +844,8 @@ def update_tournaments(f, club_nr, now, own_keys):
                         players.append(e)
                         if f"({club_nr})" in club or name_key(nm) in own_keys and "1992" in club:
                             ours.append(e)
-                if not ours:
+                upcoming = row["date"] > today.isoformat()
+                if not ours and not upcoming:
                     continue
                 matches = []
                 if c["res"] and budget[0] > 0:
@@ -844,10 +858,12 @@ def update_tournaments(f, club_nr, now, own_keys):
                         m["ttrA"] = [ttr_of.get(name_key(x)) for x in m["a"]]
                         m["ttrB"] = [ttr_of.get(name_key(x)) for x in m["b"]]
                 out_comps.append({"id": c["id"], "name": c["name"], "class": c["class"], "when": c["when"], "hasResults": bool(c["res"]),
-                                  "field": len(players), "ours": ours, "matches": matches})
+                                  "field": len(players), "ours": ours, "matches": matches, "open": c.get("open", "")})
             cache["tournaments"][row["id"]] = {
                 "id": row["id"], "name": re.sub(r"\s+", " ", title), "date": row["date"], "dateTo": row["dateTo"], "region": row["region"],
                 "url": f.absolute(row["url"]), "competitions": out_comps, "fetched": now.isoformat(timespec="seconds"),
+                "open": row.get("open", ""), "ages": row.get("ages", ""), "pdf": pdf, "signup": signup, "web": web,
+                "deadline": m_dead.group(1).strip() if m_dead else None, "place": m_place.group(2).strip() if m_place else None,
                 "final": end < today.isoformat() and all(c["hasResults"] for c in out_comps) and budget[0] > 0}
             if budget[0] <= 0:  # unvollständig: beim nächsten Lauf erneut
                 cache["tournaments"][row["id"]]["fetched"] = (now - dt.timedelta(days=2)).isoformat(timespec="seconds")

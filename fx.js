@@ -138,11 +138,11 @@ export function countUp(root = document) {
 const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
   for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
 }, { rootMargin: "0px 0px -8% 0px" }) : null;
-export function reveal(root = document) {
+export function reveal(root = document, instant = false) {
   let i = 0;
   for (const el of root.querySelectorAll(".reveal")) {
-    el.style.setProperty("--d", `${Math.min(i++, 10) * 55}ms`);
-    io && !reduced ? io.observe(el) : el.classList.add("in");
+    el.style.setProperty("--d", `${Math.min(i++, 10) * 70}ms`);
+    io && !reduced && !instant ? io.observe(el) : el.classList.add("in");
   }
 }
 
@@ -171,8 +171,9 @@ export function confetti() {
   requestAnimationFrame(step);
 }
 
-export function enhance(root = document) {
-  tilt(root); countUp(root); reveal(root);
+export function enhance(root = document, { instant = false } = {}) {
+  tilt(root); if (!instant) countUp(root); else for (const el of root.querySelectorAll("[data-count]")) el.textContent = el.dataset.count + (el.dataset.suffix || "");
+  reveal(root, instant);
   for (const c of root.querySelectorAll("canvas.rally")) rally(c);
 }
 
@@ -258,4 +259,22 @@ export function scramble(el) {
     else { el.innerHTML = finalHTML; el.classList.add("run"); setTimeout(() => el.classList.remove("run"), 1100); }
   };
   requestAnimationFrame(step);
+}
+
+// Kamerafahrt im Kopfbereich: Maus (PC) bzw. Scrollen (Handy/iPad) bewegt die Ebenen weich
+export function parallax() {
+  if (reduced) return;
+  const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  let tx = 0, ty = 0, x = 0, y = 0, sy = 0, raf = 0;
+  const tick = () => {
+    raf = 0;
+    const h = document.querySelector(".hero"); if (!h) return;
+    x += (tx - x) * .08; y += (ty - y) * .08;
+    h.style.setProperty("--px", x.toFixed(3)); h.style.setProperty("--py", y.toFixed(3));
+    h.style.setProperty("--sy", Math.min(sy, 700).toFixed(0));
+    if (Math.abs(tx - x) > .002 || Math.abs(ty - y) > .002) raf = requestAnimationFrame(tick);
+  };
+  const kick = () => { if (!raf) raf = requestAnimationFrame(tick); };
+  if (fine) addEventListener("pointermove", (e) => { tx = e.clientX / innerWidth - .5; ty = e.clientY / innerHeight - .5; kick(); }, { passive: true });
+  addEventListener("scroll", () => { sy = scrollY; kick(); }, { passive: true });
 }

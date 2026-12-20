@@ -484,8 +484,8 @@ canvas.embers { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index:
 .scrollbar { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 70; pointer-events: none; transform-origin: 0 50%; transform: scaleX(0);
   background: linear-gradient(90deg, var(--club), #fff); box-shadow: var(--glow); }
 @supports (animation-timeline: scroll()) {
-  .scrollbar { animation: grow linear both; animation-timeline: scroll(root); }
-  @keyframes grow { to { transform: scaleX(1); } }
+  .scrollbar { animation: scrollgrow linear both; animation-timeline: scroll(root); }
+  @keyframes scrollgrow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 }
 
 /* Karten: Lichtschein folgt Finger/Maus, HUD-Ecken, Energie-Rahmen */
@@ -557,8 +557,10 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 @keyframes gl2 { 0% { clip-path: inset(60% 0 10% 0); } 50% { clip-path: inset(10% 0 70% 0); transform: translate(-4px, 1px); } 100% { clip-path: inset(0 0 90% 0); opacity: 0; } }
 
 /* Einblenden mit Unschärfe (wie ein Menü, das aufbaut) */
-.reveal { filter: blur(6px); transition: opacity .6s cubic-bezier(.2, .7, .2, 1) var(--d, 0ms), transform .6s cubic-bezier(.2, .7, .2, 1) var(--d, 0ms), filter .6s ease var(--d, 0ms); }
-.reveal.in { filter: none; }
+.reveal { transform: perspective(1100px) translateY(28px) rotateX(7deg) scale(.975); transform-origin: 50% 0;
+  transition: opacity .75s cubic-bezier(.16, .84, .24, 1) var(--d, 0ms), transform .9s cubic-bezier(.16, .84, .24, 1) var(--d, 0ms), filter .75s ease var(--d, 0ms); }
+.reveal.in { transform: none; filter: none; }
+@media (min-width: 900px) and (hover: hover) { .reveal:not(.in) { filter: blur(5px); } }
 
 /* Seitenwechsel: roter Wisch */
 .wipe { position: fixed; inset: 0; z-index: 80; pointer-events: none; display: none; }
@@ -603,3 +605,117 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 .badge-x.on { filter: none; opacity: 1; border-color: color-mix(in srgb, var(--club) 55%, transparent);
   background: linear-gradient(160deg, color-mix(in srgb, var(--club) 22%, transparent), transparent 70%), var(--card); box-shadow: 0 0 20px color-mix(in srgb, var(--club) 18%, transparent); }
 .badge-x.on .bi { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--club) 80%, transparent)); animation: pop .5s cubic-bezier(.3,1.6,.5,1); }
+
+/* ================================================================
+   FILMISCHE BEWEGUNG: Kamerafahrt im Kopfbereich, Aufbau der Inhalte,
+   weiche Seitenübergänge – nur beim Öffnen einer Seite, nicht bei Live-Updates
+   ================================================================ */
+/* Kopfbereich: Ebenen bewegen sich unterschiedlich (Parallax), Lichtschimmer läuft durch */
+.hero { --px: 0; --py: 0; --sy: 0; }
+.hero canvas.rally { transform: translate3d(calc(var(--px) * -18px), calc(var(--py) * -12px + var(--sy) * -.14px), 0) scale(1.02); will-change: transform; }
+.hero-text { transform: translate3d(calc(var(--px) * 10px), calc(var(--py) * 6px + var(--sy) * .2px), 0); opacity: calc(1 - var(--sy) / 700); will-change: transform; }
+.hero > .streaks { transform: translate3d(calc(var(--px) * 30px), calc(var(--sy) * -.3px), 0); }
+.hero { background-size: auto, 140% 140%, auto; animation: heropan 18s ease-in-out infinite alternate; }
+@keyframes heropan { from { background-position: 0 0, 100% 100%, 0 0; } to { background-position: 60px 0, 70% 80%, 0 0; } }
+.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, .07) 45%, rgba(255, 255, 255, .16) 50%, rgba(255, 255, 255, .07) 55%, transparent 65%);
+  background-size: 250% 100%; animation: glare 7s ease-in-out infinite; }
+@keyframes glare { 0%, 55% { background-position: 130% 0; } 100% { background-position: -30% 0; } }
+
+/* Inhalte bauen sich nacheinander auf */
+#app.enter .match-list > li, #app.enter tbody tr, #app.enter .hall-slot, #app.enter .sgame, #app.enter .tmatch, #app.enter .badge-x, #app.enter .kpi, #app.enter .tp {
+  animation: rise .6s cubic-bezier(.16, .84, .24, 1) both; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(2) { animation-delay: .04s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(3) { animation-delay: .08s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(4) { animation-delay: .12s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(5) { animation-delay: .16s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(6) { animation-delay: .2s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(7) { animation-delay: .24s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(8) { animation-delay: .28s; }
+#app.enter :is(.match-list > li, tbody tr, .hall-slot, .sgame, .tmatch, .badge-x, .kpi, .tp):nth-child(n+9) { animation-delay: .32s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+#app.enter .section-title::after { animation: line 1s cubic-bezier(.16, .84, .24, 1) both; transform-origin: 0 50%; }
+@keyframes line { from { transform: scaleX(0); } }
+#app.enter .pill.win, #app.enter .pill.loss { animation: popin .5s cubic-bezier(.3, 1.5, .5, 1) both; animation-delay: .25s; }
+@keyframes popin { from { transform: scale(.6); opacity: 0; } }
+
+/* Spielerkarte schwebt leicht, Schimmer wandert */
+.pcard-wrap { animation: float 6s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-8px); } }
+.pcard .avatar { animation: avatarglow 4s ease-in-out infinite; }
+@keyframes avatarglow { 50% { box-shadow: 0 0 0 6px rgba(255, 255, 255, .12), 0 0 40px rgba(255, 255, 255, .35); } }
+
+/* Laufband mit weichen Rändern */
+.ticker { -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+
+/* Weicher, filmischer Seitenübergang */
+::view-transition-old(root) { animation: vt-out2 .26s cubic-bezier(.4, 0, 1, 1) both; }
+::view-transition-new(root) { animation: vt-in2 .5s cubic-bezier(.16, .84, .24, 1) both; }
+@keyframes vt-out2 { to { opacity: 0; transform: scale(.985); filter: blur(4px); } }
+@keyframes vt-in2 { from { opacity: 0; transform: scale(1.015); filter: blur(6px); } }
+.wipe::before { opacity: .55; }
+.wipe.go::before, .wipe.go::after { animation-duration: .42s; }
+
+/* Handy: weniger Tiefe, damit es flüssig bleibt */
+@media (max-width: 760px) {
+  .reveal { transform: translateY(22px) scale(.98); }
+  .hero canvas.rally { transform: translate3d(0, calc(var(--sy) * -.12px), 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero, .hero::after, .pcard-wrap, .pcard .avatar { animation: none !important; }
+  .hero canvas.rally, .hero-text, .hero > .streaks { transform: none !important; opacity: 1 !important; }
+}
+
+/* ------------------------------------------------ Hellmodus: sauber und lesbar (Dunkel bleibt Standard) */
+:root[data-theme="light"] {
+  --glow: 0 0 14px color-mix(in srgb, var(--club) 35%, transparent);
+}
+:root[data-theme="light"] body::before { opacity: .28; }
+:root[data-theme="light"] body::after { opacity: .025; }
+/* Hero bleibt Trikot-Schwarz – mit eigenen dunklen Variablen */
+:root[data-theme="light"] .hero {
+  --bg2: #15131b; --ink: #08080c; --text: #f4f2f6; --muted: #c9c2d2; --line: rgba(255, 255, 255, .1); --line2: rgba(255, 255, 255, .16);
+  --card: rgba(255, 255, 255, .06); --card-hover: rgba(255, 255, 255, .1); --win: #3ee08f;
+  color: var(--text); border-color: transparent; box-shadow: 0 18px 50px rgba(20, 10, 20, .22);
+}
+:root[data-theme="light"] .hero .btn:not(.primary) { color: #f4f2f6; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); }
+/* Karten: weiß, klare Kante, weicher Schatten */
+:root[data-theme="light"] .card { background: radial-gradient(520px circle at var(--mx, 50%) var(--my, -40%), color-mix(in srgb, var(--club) 7%, transparent), transparent 42%), #fff;
+  border-color: rgba(20, 16, 28, .08); box-shadow: 0 1px 2px rgba(20, 16, 28, .05), 0 10px 30px rgba(20, 16, 28, .06); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-theme="light"] a.card:hover { box-shadow: 0 2px 4px rgba(20, 16, 28, .06), 0 16px 40px color-mix(in srgb, var(--club) 14%, transparent); }
+:root[data-theme="light"] .card::after { opacity: .22; --c: var(--club); }
+:root[data-theme="light"] .card.hero-mini { background: linear-gradient(135deg, #fff, color-mix(in srgb, var(--club) 6%, #fff)); }
+:root[data-theme="light"] .streaks::before, :root[data-theme="light"] .streaks::after { opacity: .35; background: linear-gradient(90deg, transparent, var(--club) 50%, transparent); box-shadow: none; }
+:root[data-theme="light"] .hero .streaks::before, :root[data-theme="light"] .hero .streaks::after { opacity: .8; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .9) 45%, var(--club-accent) 55%, transparent); }
+/* Navigation */
+:root[data-theme="light"] .tabs a.active { color: var(--club); background: color-mix(in srgb, var(--club) 10%, #fff);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--club) 30%, transparent); }
+:root[data-theme="light"] .tabs a.active .ico { filter: none; }
+:root[data-theme="light"] .seg button.active { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(20, 16, 28, .12), inset 0 0 0 1px rgba(20, 16, 28, .08); }
+/* Effekte, die auf Weiß nicht wirken, abschwächen */
+:root[data-theme="light"] .section-title::before { box-shadow: none; }
+:root[data-theme="light"] .pill.win, :root[data-theme="light"] .pill.loss { text-shadow: none; }
+:root[data-theme="light"] .ripple { background: radial-gradient(circle, color-mix(in srgb, var(--club) 45%, transparent), transparent 70%); }
+:root[data-theme="light"] .scrollbar { background: linear-gradient(90deg, var(--club), var(--club-accent)); }
+:root[data-theme="light"] .btn.primary { animation: none; }
+:root[data-theme="light"] .tag.cup { color: #7a5600; }
+:root[data-theme="light"] .match::before { background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--club) 8%, transparent), transparent); }
+:root[data-theme="light"] h1 { text-shadow: none; }
+:root[data-theme="light"] .hero h1 { text-shadow: 0 0 40px color-mix(in srgb, var(--club) 35%, transparent); }
+
+/* iPad/Tablet: Kopfzeile mit 6 Menüpunkten passt ohne Abschneiden */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .brand span { display: none; }
+  .tabs { margin-left: .1rem; gap: .1rem; }
+  .tabs a { padding: .45rem .55rem; font-size: .92rem; }
+  .search { min-width: 0; flex: 1 1 120px; }
+  .search input { padding-left: 2.1rem; }
+  #me-button { max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+  .topbar > .icon-btn { flex: none; }
+}
+@media (min-width: 761px) and (max-width: 900px) { .tabs a { padding: .4rem .45rem; font-size: .86rem; } }
+/* Turnier-Altersfilter: auf dem Handy wischbar statt abgeschnitten */
+.seg.scroll { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; -webkit-overflow-scrolling: touch; }
+.seg.scroll::-webkit-scrollbar { display: none; }
+.seg.scroll button { flex: none; white-space: nowrap; }
+@media (max-width: 600px) { .seg.scroll { display: flex !important; grid-template-columns: none !important; } }

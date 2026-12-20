@@ -1,8 +1,8 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble } from "./fx.js";
-embers(); spotlight(); ripples();
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js";
+embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
 const $ = (s, el = document) => el.querySelector(s);
@@ -186,7 +186,7 @@ async function load(initial = false) {
     const club = await getJSON("data/club.json");
     if (!initial && club.generated === S.club?.generated) return updateStatus();
     const [reports, history, status, tourn] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null), getJSON("data/tournaments.json").catch(() => null)]);
-    S.tourn = Object.values(tourn?.tournaments || {}).filter((t) => t.competitions?.some((c) => c.ours?.length)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    S.tourn = Object.values(tourn?.tournaments || {}).filter((t) => t.competitions?.some((c) => c.ours?.length) || (t.dateTo || t.date) >= today()).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     const sb = $("#status-banner");
     sb.hidden = !status || status.ok;
     if (status && !status.ok) sb.innerHTML = status.login === "rejected"
@@ -397,7 +397,7 @@ function viewHome() {
     <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open&t=all"}">alle</a></h2><ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
     <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done&t=all">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
   </div>
-  ${(() => { const tl = (S.tourn || []).filter((t) => tournState(t) !== "past" || t.date >= new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10)).slice(0, 3);
+  ${(() => { const tl = (S.tourn || []).filter((t) => hasOurs(t) && (tournState(t) !== "past" || t.date >= new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10))).slice(0, 3);
     return tl.length ? `<h2 class="section-title">🏅 Turniere <a class="small" href="#/turniere" style="margin-left:.5rem">alle</a></h2><div class="grid">${tl.map(tournCard).join("")}</div>` : ""; })()}
   <h2 class="section-title">Mannschaften</h2>${teamCards()}`;
   return html;
@@ -713,14 +713,42 @@ function tournCard(t) {
     <div class="tourn-people">${people.map(({ p, c, s }) => `<span class="tp"><strong>${esc(p.name)}</strong> <span class="muted small">${esc(c.class || c.name)}</span>${s.n ? ` <span class="pill ${s.w >= s.l ? "win" : "loss"}">${s.w}:${s.l}</span>` : ""}${p.place ? ` <span class="tag ${/^[123]$/.test(p.place) ? "upset" : ""}">${/^1$/.test(p.place) ? "🥇" : /^2$/.test(p.place) ? "🥈" : /^3$/.test(p.place) ? "🥉" : ""} Platz ${esc(p.place)}</span>` : ""}</span>`).join("")}</div>
   </a>`;
 }
+let tournAge = "all";
+const hasOurs = (t) => t.competitions.some((c) => c.ours?.length);
+function tournSoonCard(t) {
+  const ours = t.competitions.flatMap((c) => c.ours.map((p) => p.name));
+  const uniq = [...new Set(ours)];
+  const days = Math.round((parseDate(t.date) - parseDate(today())) / 864e5);
+  const classes = t.competitions.map((c) => `<span class="tc"><b>${esc(c.class || c.name)}</b><small>${esc(c.name.replace(/ Einzel| Doppel/, (x) => x))} · ${esc(c.when)}</small></span>`).join("");
+  return `<article class="card tourn soon reveal ${uniq.length ? "ours" : ""}">
+    <div class="spread"><div class="eyebrow">${tournDates(t)} · ${esc(t.region || "")}</div><span class="tag spec">${days <= 0 ? "heute" : days === 1 ? "morgen" : `in ${days} Tagen`}</span></div>
+    <h3>${esc(t.name)}</h3>
+    <div class="row small muted" style="gap:.3rem .9rem;margin-bottom:.6rem">${t.ages ? `<span>👥 ${esc(t.ages)}</span>` : ""}${t.open ? `<span>🌍 offen für: ${esc(t.open)}</span>` : ""}${t.place ? `<span>📍 ${esc(t.place)}</span>` : ""}${t.deadline ? `<span>⏰ Meldeschluss ${esc(t.deadline)}</span>` : ""}</div>
+    ${uniq.length ? `<div class="tourn-people" style="margin-bottom:.6rem">${uniq.map((n) => `<span class="tp"><strong>✅ ${esc(n)}</strong> <span class="muted small">gemeldet</span></span>`).join("")}</div>` : ""}
+    ${classes ? `<details class="tclasses"><summary class="small">${t.competitions.length} Konkurrenz${t.competitions.length === 1 ? "" : "en"} anzeigen</summary><div class="tc-list">${classes}</div></details>` : ""}
+    <div class="row" style="margin-top:.8rem">
+      <a class="btn primary" href="${esc(t.signup || t.url)}" target="_blank" rel="noopener">📝 ${t.signup ? "Anmelden" : "Infos & Anmeldung"}</a>
+      ${t.pdf ? `<a class="btn" href="${esc(t.pdf)}" target="_blank" rel="noopener">📄 Ausschreibung</a>` : ""}
+      <button class="btn" data-action="ics-tourn" data-id="${esc(t.id)}">📅 Kalender</button>
+      ${t.web ? `<a class="btn ghost" href="${esc(t.web)}" target="_blank" rel="noopener">🌐 Webseite</a>` : ""}
+    </div>
+  </article>`;
+}
 function viewTournaments() {
   const list = S.tourn || [];
-  const live = list.filter((t) => tournState(t) === "live"), soon = list.filter((t) => tournState(t) === "soon").reverse(), past = list.filter((t) => tournState(t) === "past");
-  const sec = (title, l) => (l.length ? `<h2 class="section-title">${title}</h2><div class="grid">${l.map(tournCard).join("")}</div>` : "");
+  const live = list.filter((t) => tournState(t) === "live" && hasOurs(t)), past = list.filter((t) => tournState(t) === "past" && hasOurs(t));
+  const ageOk = (t) => tournAge === "all" || (tournAge === "mine" ? hasOurs(t) : (t.ages || "").includes(tournAge));
+  const soon = list.filter((t) => tournState(t) === "soon").reverse();
+  const soonShown = soon.filter(ageOk);
+  const sec = (title, l, card = tournCard) => (l.length ? `<h2 class="section-title">${title}</h2><div class="grid">${l.map(card).join("")}</div>` : "");
+  const ages = [["all", "Alle"], ["Nachwuchs", "Nachwuchs"], ["Damen/Herren", "Damen/Herren"], ["Senioren", "Senioren"], ["mine", "✅ Mit uns"]];
   return `<h1>Turniere</h1>
-    <p class="muted" style="margin-top:-.4rem">Alle Turniere aus dem click-TT-Turnierkalender (Oberbayern und Bayern), bei denen Spieler von uns gemeldet sind – mit Gegnern, Sätzen und Platzierung. Läuft ein Turnier gerade, aktualisiert es sich automatisch.</p>
-    ${sec("🔴 Gerade", live)}${sec("📅 Kommend", soon)}${sec("Vergangen", past)}
-    ${list.length ? "" : `<div class="card empty">Gerade keine Turniere mit Spielern von uns gefunden. Sobald jemand gemeldet ist, erscheint es hier.</div>`}`;
+    <p class="muted" style="margin-top:-.4rem">Aus dem click-TT-Turnierkalender (Oberbayern und Landesverband): kommende Turniere zum Anmelden und alle Turniere mit Spielern von uns – mit Gegnern, Sätzen und Platzierung. Läuft ein Turnier gerade, aktualisiert es sich automatisch.</p>
+    ${sec("🔴 Gerade", live)}
+    <h2 class="section-title">📅 Kommende Turniere</h2>
+    <div class="seg scroll">${ages.map(([k, v]) => `<button data-tage="${k}" class="${k === tournAge ? "active" : ""}">${v} <span class="cnt">${k === "all" ? soon.length : soon.filter((t) => (k === "mine" ? hasOurs(t) : (t.ages || "").includes(k))).length}</span></button>`).join("")}</div>
+    ${soonShown.length ? `<div class="grid">${soonShown.map(tournSoonCard).join("")}</div>` : `<div class="card empty">Keine kommenden Turniere in dieser Auswahl.</div>`}
+    ${sec("Vergangen", past)}`;
 }
 function viewTournament(id) {
   const t = (S.tourn || []).find((x) => x.id === id);
@@ -1024,6 +1052,14 @@ const oppHref = (m) => `#/gegner/${m.team.id}/${encodeURIComponent(opponentOf(m)
 const notFound = () => `<div class="card empty">Nicht gefunden. <a href="#/">Zur Startseite</a></div>`;
 
 // ------------------------------------------------------------------ Kalender (.ics)
+function tournIcs(t) {
+  const d = (x) => x.replace(/-/g, ""), next = (x) => { const z = new Date(x + "T12:00:00"); z.setDate(z.getDate() + 1); return z.toISOString().slice(0, 10).replace(/-/g, ""); };
+  const q = (v) => String(v).replace(/[\\,;]/g, "\\$&");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TTC Bilanz//DE", "BEGIN:VEVENT", `UID:turnier-${t.id}@ttc-bilanz`, `DTSTART;VALUE=DATE:${d(t.date)}`, `DTEND;VALUE=DATE:${next(t.dateTo || t.date)}`,
+    `SUMMARY:${q("🏅 " + t.name)}`, `DESCRIPTION:${q([t.ages, t.deadline ? "Meldeschluss " + t.deadline : "", t.signup || t.url].filter(Boolean).join(" · "))}`, ...(t.place ? [`LOCATION:${q(t.place)}`] : []), "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([ics], { type: "text/calendar" })), download: "Turnier.ics" });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); toast("📅 Turnier – Datei öffnen, um es in den Kalender zu übernehmen.");
+}
 function downloadIcs(matches, name) {
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
@@ -1064,7 +1100,8 @@ function render() {
       $("#c-rows").innerHTML = calcRow(sample[0] || 1500, true) + calcRow(sample[1] || 1500, false);
       calcUpdate();
     }
-    enhance(app);
+    enhance(app, { instant: !changed });
+    if (changed) { app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter"); clearTimeout(render.et); render.et = setTimeout(() => app.classList.remove("enter"), 1800); }
     if (!render.scrambled && $(".hero h1", app)) { render.scrambled = true; setTimeout(() => scramble($(".hero h1", app)), 120); }
     scrollTo(0, changed ? 0 : y);
   };
@@ -1091,17 +1128,19 @@ app.addEventListener("change", (e) => {
   }
 });
 app.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],[data-plan],tr[data-href]");
+  const t = e.target.closest("[data-action],[data-tab],[data-sort],[data-filter],[data-plan],[data-tage],tr[data-href]");
   if (!t) return;
   if (t.dataset.tab) { teamTab = t.dataset.tab; return render(); }
   if (t.dataset.filter) { termFilter = t.dataset.filter; return render(); }
   if (t.dataset.plan) { planFilter[t.dataset.team] = t.dataset.plan; return render(); }
+  if (t.dataset.tage) { tournAge = t.dataset.tage; return render(); }
   if (t.dataset.sort) { const k = t.dataset.sort; bilanzSort = { key: k, dir: bilanzSort.key === k ? -bilanzSort.dir : k === "rank" || k === "name" ? 1 : -1 }; return render(); }
   if (t.dataset.href && !e.target.closest("a")) { location.hash = t.dataset.href; return; }
   const a = t.dataset.action;
   if (a === "pick-me") openMe();
   if (a === "set-me") setMe(t.dataset.id);
   if (a === "ics") { const tm = team(t.dataset.team); downloadIcs(tm.matches, tm.name); }
+  if (a === "ics-tourn") { const tt = S.tourn.find((x) => x.id === t.dataset.id); if (tt) tournIcs(tt); }
   if (a === "ics-mine" && S.me) { const ids = S.club.players[S.me]?.teams || []; downloadIcs(allMatches().filter((m) => ids.includes(m.team.id)), "Meine Spiele"); }
   if (a === "ics-list") downloadIcs(viewDates.list || [], "Termine");
   if (a === "ics-one") downloadIcs(allMatches().filter((m) => m.id === t.dataset.id), "Spiel");
@@ -1139,6 +1178,7 @@ $("#me-clear").addEventListener("click", () => setMe(null));
 $("#theme-button").addEventListener("click", () => {
   const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = t; localStorage.setItem("ttc.theme", t);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#060609" : "#f5f3f6");
   $("#theme-button").textContent = t === "dark" ? "☀" : "☾";
 });
 
