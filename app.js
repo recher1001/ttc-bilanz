@@ -284,7 +284,8 @@ function ttrBox(pid) {
   const live = liveOf(pid), d = p.live && p.ttr ? live - p.ttr : null;
   return `<div class="eyebrow">${ttrLabel(pid)}</div><div class="countdown grad" data-count="${live ?? ""}">${live ?? "–"}</div>
     <div class="small"><span class="muted">Q-TTR ${p.ttr ?? "–"}</span> ${d ? deltaHtml(d) : ""}</div>
-    ${p.live?.guess ? `<div class="small muted" style="max-width:15rem">Noch kein Q-TTR in click-TT – geschätzt aus ${p.live.n} Einzeln gegen Gegner mit bekanntem TTR.</div>` : !p.ttr ? `<div class="small muted" style="max-width:15rem">Noch kein Q-TTR in click-TT (z. B. neu gemeldet).</div>` : ""}`;
+    ${p.ttrSource ? `<div class="small muted" style="max-width:15rem">Q-TTR aus ${esc(p.ttrSource)} – in der Mannschaftsmeldung steht noch keiner.</div>` : ""}
+    ${p.live?.guess ? `<div class="small muted" style="max-width:15rem">In click-TT ist noch kein Q-TTR veröffentlicht (bei der Meldung gab es noch keinen) – geschätzt aus ${p.live.n} Einzeln gegen Gegner mit bekanntem TTR. Der echte Wert kommt automatisch, sobald click-TT ihn zeigt.</div>` : !p.ttr ? `<div class="small muted" style="max-width:15rem">Noch kein Q-TTR in click-TT (z. B. neu gemeldet).</div>` : ""}`;
 }
 const liveDelta = (pid) => { const p = S.club.players[pid]; const d = p?.live && p.ttr ? p.live.value - p.ttr : 0; return d ? ` <span class="small ${d > 0 ? "delta-up" : "delta-down"}">${d > 0 ? "+" : ""}${d}</span>` : ""; };
 // Verlauf: gespeicherte Werte + berechnete Schritte seit dem Stichtag

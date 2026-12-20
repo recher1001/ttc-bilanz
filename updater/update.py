@@ -823,7 +823,7 @@ def update_tournaments(f, club_nr, now, own_keys):
                     if n_c is None or v_c is None:
                         continue
                     for r in t["rows"]:
-                        nm = display_name(cell(r, n_c)["plain"])
+                        nm = " / ".join(display_name(x) for x in cell(r, n_c)["plain"].split("/"))
                         club = cell(r, v_c)["plain"]
                         e = {"name": nm, "club": re.sub(r"\s*\(\d+\)\s*$", "", club), "ttr": to_int(cell(r, q_c)["plain"]) if q_c is not None else None,
                              "place": cell(r, pl_c)["plain"] if pl_c is not None else None}
@@ -1128,6 +1128,26 @@ def run(cfg, dry_run=False):
     except Exception as e:
         print("Turniere übersprungen:", e)
         tourn = None
+    if tourn is not None:
+        latest = {}
+        for t in sorted(tourn["tournaments"].values(), key=lambda t: t.get("date") or ""):
+            for c in t["competitions"]:
+                for p in c["ours"]:
+                    if p.get("ttr") and "/" not in p["name"]:
+                        latest[name_key(p["name"])] = (p["ttr"], t["date"], t["name"])
+        for pid, cp in club_players.items():
+            if not cp["ttr"] and pid in latest:
+                cp["ttr"], d, n = latest[pid]
+                cp["ttrSource"] = f"Turnier {n[:60]} ({d})"
+    for pid, v in (cfg.get("ttrOverrides") or {}).items():
+        if name_key(pid) in club_players and v:
+            club_players[name_key(pid)]["ttr"] = int(v)
+            club_players[name_key(pid)]["ttrSource"] = "von Hand eingetragen"
+    for pid, cp in club_players.items():
+        if cp.get("ttrSource") and cp["ttr"]:
+            h = history.setdefault(pid, [])
+            if not h or h[-1][1] != cp["ttr"]:
+                h.append([today, cp["ttr"]])
     if not dry_run and tourn is not None:
         (DATA / "tournaments.json").write_text(json.dumps(tourn, ensure_ascii=False, separators=(",", ":")), "utf-8")
     if not dry_run:

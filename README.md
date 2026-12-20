@@ -19,9 +19,14 @@ ohne Server und ohne Anmeldung.
   (offizielle TTR-Formel), dazu der Kräftevergleich der Mannschaften.
 - **Spielerseite**: Q-TTR-Verlauf als Diagramm, Bilanz pro Position, Satzbilanz, 5-Satz-Bilanz,
   Bilanz gegen Stärkere, alle Spiele mit Gegner-TTR, erwarteter Chance und markierten Überraschungssiegen.
-- **Termine** aller Mannschaften nach Monat, filterbar (anstehend, gespielt, Heimspiele, meine Mannschaft).
+- **Termine** nach Monat, filterbar nach Mannschaft (auch „Meine Mannschaft“) und anstehend/gespielt/Heimspiele.
+  Jede Mannschaft hat im Spielplan dieselbe Auswahl. Pokalspiele sind mit 🏆 markiert.
+- **Hallenbelegung**: wann bei uns ein Heimspiel ist und welche Mannschaft spielt.
+- **Turniere** aus dem öffentlichen click-TT-Turnierkalender (Oberbayern und Landesverband): wer von uns gemeldet
+  ist, alle Spiele mit Gegner, Q-TTR, Sätzen und Platzierung. Während eines Turniers aktualisiert es sich laufend.
 - **TTR-Rechner**: Q-TTR-Änderung für beliebige Gegner und Ergebnisse ausrechnen.
-- **Kalender-Export** (.ics) für den Spielplan oder ein einzelnes Spiel.
+- **Kalender-Export** (.ics): alle kommenden Spiele der eigenen Mannschaft mit einem Knopf, ein einzelnes Spiel
+  oder die Hallenbelegung.
 - **Live-Aktualisierung**: die Seite prüft jede Minute, ob neue Daten veröffentlicht wurden, lädt sie ohne
   Neuladen nach und meldet neue Ergebnisse („Neue Ergebnisse: Herren 9:5“).
 - Suche, Dunkelmodus, fürs Handy optimiert, als App installierbar und offline nutzbar.
@@ -69,7 +74,8 @@ Daten bezieht. Es braucht keinen Zugang:
    click-TT-Vereinssuche.
 3. Dann liest es die öffentlichen click-TT-Gruppenseiten, Mannschaftsporträts und Spielberichte.
 
-`.github/workflows/update.yml` macht das **alle 30 Minuten** von allein. Fertige Spielberichte werden nur einmal
+`.github/workflows/update.yml` macht das **alle 15 Minuten** von allein. Weil GitHub Zeitpläne oft verspätet oder
+gar nicht startet, stößt jeder Lauf nach einer Pause den nächsten selbst an. Fertige Spielberichte werden nur einmal
 geladen, die Aufstellungen der Gegner einmal am Tag. Zur neuen Saison muss nichts angepasst werden, solange der
 BTTV die Mannschaften auf seiner Vereinsseite listet.
 
@@ -85,7 +91,10 @@ Nötig ist er nicht.
 
 ### Hinweis zu den Daten
 
-- Gezeigt werden die **Q-TTR-Werte** aus den Mannschaftsmeldungen. Die tagesaktuellen TTR-Werte sind nur bei
+- Gezeigt werden die **Q-TTR-Werte** aus den Mannschaftsmeldungen. Steht dort keiner (z. B. bei der Meldung noch
+  kein Wert), nimmt das Skript den Q-TTR aus der neuesten Turnier-Teilnehmerliste, sonst schätzt die Seite ihn aus
+  den Ergebnissen („geschätzt“, bei Gegnern „~“). Feste Werte lassen sich in `updater/config.json` unter
+  `ttrOverrides` eintragen (`{"Julian Gulden": 850}`). Die tagesaktuellen TTR-Werte sind nur bei
   mytischtennis.de mit Anmeldung sichtbar. Der Verlauf entsteht, weil das Skript jede Änderung in `data/history.json` speichert.
 - Die Seite zeigt Namen und Ergebnisse von Spielern. GitHub-Pages-Seiten kann jeder mit dem Link öffnen. Damit sie
   nicht bei Google auftaucht, sperrt sie Suchmaschinen aus (`robots.txt` und `noindex`).
