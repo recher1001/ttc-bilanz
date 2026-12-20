@@ -91,6 +91,22 @@ python updater/update.py
 
 oder `updater/update-and-push.bat` / `updater/update-and-push.sh` (holen die Daten und laden sie hoch).
 
+## Daten mit dem Lesezeichen-Knopf holen (ohne click-TT-Zugang)
+
+Solange kein click-TT-Zugang da ist, kommen die Daten über einen Knopf in deinem eigenen Browser:
+
+1. Auf der Webseite unten auf **Daten holen** gehen (`import.html`). Dort einmalig einen GitHub-Schlüssel
+   (Fine-grained token, nur Repository `ttc-bilanz`, „Contents: Read and write“) eintragen und den Knopf
+   „TTC Daten holen“ als Lesezeichen speichern.
+2. Nach einem Spieltag auf mytischtennis.de (angemeldet) das Lesezeichen antippen. Es liest die Seiten des Vereins
+   (Mannschaften, Tabellen, Spielpläne, Bilanzen, neue Spielberichte) eine pro Sekunde, höchstens 150, und
+   schickt sie an die Import-Seite.
+3. Die Import-Seite lädt sie gepackt nach `data/inbox/latest.json.gz`. Daraus macht
+   `.github/workflows/import.yml` mit `updater/mytt_import.py` die Daten der Webseite.
+
+Was angekommen ist und was erkannt wurde, steht in `data/inbox/summary.json`. Zeigt mytischtennis eine
+Sicherheitsabfrage, bricht der Knopf ab.
+
 ### Hinweis zu den Daten
 
 - Gezeigt werden die **Q-TTR-Werte** aus den Mannschaftsmeldungen. Die tagesaktuellen TTR-Werte sind nur bei

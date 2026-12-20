@@ -383,7 +383,7 @@ def parse_meetings(soup):
             report = None
             for c in r:
                 for l in c["links"]:
-                    if "groupMeetingReport" in l:
+                    if re.search(r"groupMeetingReport|spielbericht|begegnung", l, re.I):
                         report = l
             result = pair(cell(r, res_c)["plain"]) if res_c is not None else None
             status = None
