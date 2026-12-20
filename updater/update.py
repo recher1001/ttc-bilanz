@@ -445,8 +445,8 @@ def parse_bilanz(soup):
         players = []
         for r in t["rows"]:
             name = cell(r, name_c)["plain"]
-            if not name or not re.search(r"[A-Za-zÄÖÜäöü]", name):
-                continue
+            if not name or not re.search(r"[A-Za-zÄÖÜäöü]", name) or "/" in name:
+                continue  # leer oder ein Doppelpaar
             players.append({
                 "name": display_name(name),
                 "rank": cell(r, rank_c)["plain"] or None,
@@ -727,6 +727,7 @@ def run(cfg, dry_run=False):
     if not teams:
         raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
     print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
+    notes = RUN_NOTES
 
     # Mannschaftsmeldungen mit Q-TTR-Werten (eigener Verein täglich, Gegner wöchentlich neu)
     ttr_cache = load_json(DATA / "ttr_clubs.json", {"clubs": {}, "teams": {}})
@@ -734,7 +735,8 @@ def run(cfg, dry_run=False):
 
     def club_ttr(club_id, max_age_days, page=None):
         entry = ttr_cache["clubs"].get(club_id)
-        if entry and entry["ttr"] and now - dt.datetime.fromisoformat(entry["fetched"]) < dt.timedelta(days=max_age_days):
+        age = now - dt.datetime.fromisoformat(entry["fetched"]) if entry else None
+        if entry and age < dt.timedelta(days=max_age_days if entry["ttr"] else 1):
             return entry["ttr"]
         if refreshed[0] >= 15 and entry:  # pro Lauf nur einen Teil auffrischen
             return entry["ttr"]
@@ -795,6 +797,8 @@ def run(cfg, dry_run=False):
                         print("  Spielbericht übersprungen:", rid, e)
             m.pop("reportUrl", None)
 
+        if not table:
+            notes.append(f"{team['name']}: keine Tabelle (Porträt {short_url(team['url'])}?{urllib.parse.urlparse(team['url']).query}, Gruppe {group_href or '-'})")
         players = parse_bilanz(portrait)
         for p in players:
             p["id"] = name_key(p["name"])
@@ -891,16 +895,21 @@ def notice(msg: str, level: str = "notice"):
     print(f"::{level}::{msg}" if os.environ.get("GITHUB_ACTIONS") else msg, flush=True)
 
 
-def write_status(ok: bool, message: str, login: str | None = None):
+RUN_NOTES: list = []
+
+
+def write_status(ok: bool, message: str, login: str | None = None, notes=None):
     """data/status.json nur bei Änderung neu schreiben, damit nicht jeder Lauf einen Commit erzeugt."""
     path = DATA / "status.json"
     old = load_json(path, {})
-    if old.get("ok") == ok and old.get("message") == message and old.get("login") == login:
+    if old.get("ok") == ok and old.get("message") == message and old.get("login") == login and old.get("notes") == (notes or None):
         return
     DATA.mkdir(exist_ok=True)
     data = {"ok": ok, "message": message, "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     if login:
         data["login"] = login
+    if notes:
+        data["notes"] = notes
     path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
 
 
@@ -921,7 +930,7 @@ def main():
     try:
         run(cfg, args.dry_run)
         if not args.dry_run and "HIER_VEREINSNUMMER" not in cfg["clubUrl"]:
-            write_status(True, "ok")
+            write_status(True, "ok", notes=RUN_NOTES)
     except LoginError as e:
         rejected = str(e).startswith(("Anmeldung abgelehnt", "Die Anmeldeseite verlangt"))
         write_status(False, f"Login: {e}"[:1800], login="rejected" if rejected else "problem")
