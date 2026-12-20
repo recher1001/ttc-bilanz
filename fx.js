@@ -175,3 +175,87 @@ export function enhance(root = document) {
   tilt(root); countUp(root); reveal(root);
   for (const c of root.querySelectorAll("canvas.rally")) rally(c);
 }
+
+// ------------------------------------------------------------------ Game-Look: Glut, Lichtschein, Wellen, Wisch, Start
+export function embers() {
+  if (reduced || document.querySelector("canvas.embers")) return;
+  const c = Object.assign(document.createElement("canvas"), { className: "embers" });
+  document.body.prepend(c);
+  const ctx = c.getContext("2d");
+  let W, H, dpr;
+  const size = () => { dpr = Math.min(devicePixelRatio || 1, 1.5); W = innerWidth; H = innerHeight; c.width = W * dpr; c.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); addEventListener("resize", size);
+  const n = innerWidth < 700 ? 22 : 42;
+  const ps = Array.from({ length: n }, () => ({ x: Math.random(), y: Math.random(), r: .6 + Math.random() * 1.8, v: .00012 + Math.random() * .00035, w: Math.random() * 6.28, a: .25 + Math.random() * .5 }));
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, now - last); last = now;
+    if (!document.hidden) {
+      ctx.clearRect(0, 0, W, H);
+      for (const p of ps) {
+        p.y -= p.v * dt; p.w += dt * .0012; p.x += Math.sin(p.w) * .00012 * dt;
+        if (p.y < -.02) { p.y = 1.02; p.x = Math.random(); }
+        const x = p.x * W, y = p.y * H;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, p.r * 5);
+        g.addColorStop(0, `rgba(255,120,110,${p.a})`); g.addColorStop(1, "rgba(211,65,68,0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, p.r * 5, 0, 6.29); ctx.fill();
+      }
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// Lichtschein auf Karten folgt Maus/Finger
+export function spotlight() {
+  document.addEventListener("pointermove", (e) => {
+    const el = e.target.closest?.(".card"); if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    el.style.setProperty("--my", `${e.clientY - r.top}px`);
+  }, { passive: true });
+}
+
+// Klick-Welle + kurzes Vibrieren auf dem Handy
+export function ripples() {
+  document.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest?.(".btn, .chip, .seg button, .tabs a, .match, a.card, .hall-slot"); if (!el || reduced) return;
+    const r = el.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2;
+    const s = Object.assign(document.createElement("span"), { className: "ripple" });
+    Object.assign(s.style, { width: `${d}px`, height: `${d}px`, left: `${e.clientX - r.left - d / 2}px`, top: `${e.clientY - r.top - d / 2}px` });
+    if (getComputedStyle(el).position === "static") el.style.position = "relative";
+    el.append(s); setTimeout(() => s.remove(), 600);
+    if (e.pointerType === "touch" && navigator.vibrate) navigator.vibrate(8);
+  }, { passive: true });
+}
+
+// Roter Wisch beim Seitenwechsel
+let wipeEl;
+export function wipe() {
+  if (reduced) return;
+  wipeEl ??= document.body.appendChild(Object.assign(document.createElement("div"), { className: "wipe" }));
+  wipeEl.classList.remove("go"); void wipeEl.offsetWidth; wipeEl.classList.add("go");
+  setTimeout(() => wipeEl.classList.remove("go"), 650);
+}
+
+// Startbildschirm ausblenden (mind. kurz zeigen, damit es nicht flackert)
+const bootStart = performance.now();
+export function bootDone() {
+  const b = document.getElementById("boot"); if (!b || b.classList.contains("done")) return;
+  setTimeout(() => { b.classList.add("done"); setTimeout(() => b.remove(), 600); }, Math.max(0, 650 - (performance.now() - bootStart)));
+}
+
+// Titel: Buchstaben „entschlüsseln“ sich wie in einem Spiel, danach kurzer Glitch
+export function scramble(el) {
+  if (!el || el.dataset.done || reduced) return;
+  el.dataset.done = "1";
+  const finalHTML = el.innerHTML, text = el.textContent, chars = "▓▒░<>/#%&01ABCDEF";
+  el.dataset.text = text; el.classList.add("glitch");
+  const t0 = performance.now(), dur = 700;
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur), k = Math.floor(text.length * p);
+    if (p < 1) { el.textContent = text.slice(0, k) + [...text.slice(k)].map((ch) => (ch === " " ? " " : chars[(Math.random() * chars.length) | 0])).join(""); requestAnimationFrame(step); }
+    else { el.innerHTML = finalHTML; el.classList.add("run"); setTimeout(() => el.classList.remove("run"), 1100); }
+  };
+  requestAnimationFrame(step);
+}

@@ -1,7 +1,8 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti } from "./fx.js";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble } from "./fx.js";
+embers(); spotlight(); ripples();
 
 const REFRESH_MS = 60_000;
 const $ = (s, el = document) => el.querySelector(s);
@@ -204,9 +205,9 @@ async function load(initial = false) {
     document.title = `${club.club?.name || "TTC"} – Bilanzen`;
     $("#demo-banner").hidden = !club.demo;
     if (club.club?.url) $("#source-link").href = club.club.url;
-    updateMeButton(); updateStatus(); render();
+    updateMeButton(); updateStatus(); render(); bootDone();
   } catch (e) {
-    console.error(e);
+    console.error(e); bootDone();
     if (initial) app.innerHTML = `<div class="card empty">Daten konnten nicht geladen werden (${esc(e.message)}).</div>`;
     $("#status .dot")?.classList.add("stale");
   }
@@ -323,12 +324,37 @@ const tierOf = (ttr) => (!ttr ? "bronze" : ttr >= 1800 ? "elite" : ttr >= 1600 ?
 const tierName = { elite: "Elite", gold: "Gold", silver: "Silber", bronze: "Bronze" };
 const initials = (n) => n.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
 
+// Level-Balken: Fortschritt bis zur nächsten Stufe (Bronze → Silber 1400 → Gold 1600 → Elite 1800)
+function xpBar(ttr) {
+  if (!ttr) return "";
+  const steps = [[0, 1400, "Silber"], [1400, 1600, "Gold"], [1600, 1800, "Elite"]];
+  const s = steps.find(([a, b]) => ttr < b);
+  if (!s) return `<div class="xp max"><i style="width:100%"></i></div><div class="xp-l">MAX LEVEL · Elite</div>`;
+  const lo = Math.max(s[0], s[1] - 400), p = Math.max(4, Math.min(100, ((ttr - lo) / (s[1] - lo)) * 100));
+  return `<div class="xp"><i style="width:${p.toFixed(0)}%"></i></div><div class="xp-l">Noch ${s[1] - ttr} bis ${s[2]}</div>`;
+}
+// Abzeichen wie in einem Spiel – werden durch echte Ergebnisse freigeschaltet
+function badges(st, pid) {
+  const tg = tournGamesOf(pid), all = [...st.singles.map((g) => g.won), ...tg.filter((g) => !g.double).map((g) => g.won)];
+  let best = 0, run = 0; for (const w of [...all].reverse()) { run = w ? run + 1 : 0; best = Math.max(best, run); }
+  const list = [
+    ["🔥", "Siegesserie", `${best} Einzel in Folge gewonnen`, best >= 3],
+    ["⚡", "Riesentöter", `${st.upsets} Sieg${st.upsets === 1 ? "" : "e"} gegen Stärkere`, st.upsets >= 1],
+    ["🎯", "Nervenstark", `5-Satz-Bilanz ${st.five.join(":")}`, st.five[0] >= 2 && st.five[0] > st.five[1]],
+    ["🤝", "Doppel-Ass", `Doppel ${st.dbl.join(":")}`, st.dbl[0] >= 3 && st.dbl[0] > st.dbl[1]],
+    ["🏅", "Turnierspieler", `${new Set(tg.map((g) => g.t.id)).size} Turnier(e)`, tg.length > 0],
+    ["💯", "Dauerbrenner", `${st.singles.length} Einzel gespielt`, st.singles.length >= 15],
+    ["🛡️", "Unbesiegt", `Noch kein Einzel verloren`, st.singles.length >= 3 && st.bil[1] === 0],
+  ];
+  return `<div class="badges">${list.map(([i, n, d, on]) => `<div class="badge-x ${on ? "on" : ""}" title="${esc(d)}"><span class="bi">${on ? i : "🔒"}</span><b>${esc(n)}</b><small>${on ? esc(d) : "noch gesperrt"}</small></div>`).join("")}</div>`;
+}
 function playerCard(st) {
   const { p } = st, e = p.entries[0];
   const live = liveOf(p.id), t = tierOf(live);
   return `<div class="pcard-wrap"><div class="pcard tilt ${t}" data-max="16">
     <div class="pcard-top"><div class="rating"><span data-count="${live ?? ""}">${live ?? "–"}</span><small>${p.live?.guess ? "TTR geschätzt" : "TTR"} · Q-TTR ${p.ttr ?? "–"}</small></div>
       <div style="text-align:right"><span class="badge">${tierName[t]}</span><div class="small" style="margin-top:.4rem;font-weight:800">POS ${esc(e?.rank || "–")}</div></div></div>
+    ${xpBar(live)}
     <div class="avatar">${esc(initials(p.name))}</div>
     <div class="pname">${esc(p.name)}</div>
     <div class="pteam">${esc(e?.team.name || "")} · ${esc(S.club.club?.name || "")}</div>
@@ -352,6 +378,7 @@ function viewHome() {
         <h1 class="grad">${esc(S.club.club?.name || "TTC")}</h1>
         <p>${st ? `Servus ${esc(st.p.name.split(" ")[0])}! Deine Bilanz, deine Gegner und dein TTR – alles auf einen Blick.` : "Alle Bilanzen, Ergebnisse, TTR-Werte und Prognosen – schneller und übersichtlicher als irgendwo sonst."}</p>
         ${st ? `<div class="row"><a class="btn primary" href="#/spieler/${st.p.id}">Mein Profil</a><a class="btn" href="#/termine?f=mine-open">⭐ Meine Termine</a></div>` : `<button class="btn primary" data-action="pick-me">Wer bist du? →</button>`}
+        <div class="hud-line"><span class="blink">Live-Sync aktiv</span><span>Update alle 15 Min.</span><span>${allMatches().filter((m) => m.result).length} Spiele · ${Object.keys(S.reports || {}).length} Berichte</span></div>
         ${st ? "" : `<div class="hero-stats">
           <div><b data-count="${teams().length}">${teams().length}</b><span>Mannschaften</span></div>
           <div><b data-count="${Object.keys(S.club.players || {}).length}">${Object.keys(S.club.players || {}).length}</b><span>Spieler</span></div>
@@ -503,7 +530,8 @@ function viewPlayer(id) {
         <div class="kpi"><div class="label">vs. Stärkere</div><div class="value">${st.stronger.join(":")}</div></div>
         <div class="kpi"><div class="label">Serie</div><div class="value">${st.streak}${st.streak >= 3 ? " 🔥" : ""}</div></div>
       </div></div>
-      <h2>TTR-Verlauf</h2>${sparkline(ttrSeries(id))}${ttrSteps(id)}
+      <h2>Abzeichen</h2>${badges(st, id)}
+      <h2 style="margin-top:1rem">TTR-Verlauf</h2>${sparkline(ttrSeries(id))}${ttrSteps(id)}
     </section>
   </div>
   <div class="grid two" style="margin-bottom:1rem">
@@ -1037,8 +1065,10 @@ function render() {
       calcUpdate();
     }
     enhance(app);
+    if (!render.scrambled && $(".hero h1", app)) { render.scrambled = true; setTimeout(() => scramble($(".hero h1", app)), 120); }
     scrollTo(0, changed ? 0 : y);
   };
+  if (render.lastPath !== undefined && changed) wipe();
   if (render.lastPath !== undefined && changed && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(swap);
   else swap();
   render.lastPath = path;
