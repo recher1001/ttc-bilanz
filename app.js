@@ -1,7 +1,7 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=14";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=15";
 embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
@@ -397,7 +397,8 @@ function viewHome() {
   const myUpcoming = myTeams ? upcoming.filter((m) => myTeams.includes(m.team.id)) : upcoming;
   const myTitle = myTeams ? myTeams.map((id) => team(id)?.name).filter(Boolean).join(" & ") : "";
   html += `<div class="grid">
-    <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open&t=all"}">alle</a></h2><ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
+    <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open&t=all"}">alle</a></h2>${myUpcoming.length || !myTeams ? `<ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul>`
+      : `<p class="small muted" style="margin:.2rem 0 .4rem">Für ${esc(myTitle)} ist gerade kein Spiel angesetzt – das sind die nächsten Spiele des Vereins:</p><ul class="match-list">${upcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul>`}</section>
     <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done&t=all">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
   </div>
   ${(() => { const tl = (S.tourn || []).filter((t) => hasOurs(t) && (tournState(t) !== "past" || t.date >= new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10))).slice(0, 3);
@@ -446,7 +447,17 @@ function viewMeDashboard(st, upcoming) {
         </div></div>
       ${sparkline(ttrSeries(me.id))}
     </section>
-    <section class="card span-5 reveal"><h2>Nächstes Spiel</h2>${nextHtml}</section>
+    <div class="span-5 stack">
+      <section class="card reveal"><h2>Nächstes Spiel</h2>${nextHtml}</section>
+      ${(() => { const g = st.singles.slice(0, 5); if (!g.length) return "";
+        return `<section class="card reveal"><h2>Deine letzten Einzel <a href="#/spieler/${me.id}">alle</a></h2><ul class="mini-games">${g.map((x) => { const o = x.opponents[0]; const ot = st.idx[nameKey(o)];
+          return `<li><span class="wl ${x.won ? "w" : "l"}">${x.won ? "S" : "N"}</span><a class="who" href="#/spiel/${encodeURIComponent(x.match.id)}" style="color:inherit">${esc(o)}${ot ? ` <span class="muted small">${ttrText(o, ot)}</span>` : ""}<small>${fmtDate(x.match.date)} · ${esc(opponentOf(x.match))}</small></a>${pill(x.res, x.won ? "win" : "loss")}</li>`; }).join("")}</ul></section>`; })()}
+      ${(() => { const t = (S.tourn || []).find((t) => tournState(t) !== "past" && t.competitions.some((c) => c.ours.some((p) => nameKey(p.name) === me.id)))
+          || (S.tourn || []).filter((t) => tournState(t) === "soon" && /Nachwuchs|Damen\/Herren/.test(t.ages || "") && /Oberbayern/.test(t.region || "")).slice(-1)[0];
+        return t ? `<section class="card reveal"><h2>🏅 ${tournState(t) === "live" ? "Turnier läuft" : "Nächstes Turnier"} <a href="#/turniere">alle</a></h2>
+          <div class="eyebrow">${tournDates(t)} · ${esc(t.region || "")}</div><div style="font-weight:700;margin:.3rem 0 .7rem">${esc(t.name)}</div>
+          <a class="btn" href="${t.competitions.some((c) => c.ours.length) && tournState(t) !== "soon" ? `#/turnier/${esc(t.id)}` : esc(t.signup || t.url)}" ${tournState(t) === "soon" ? 'target="_blank" rel="noopener"' : ""}>${tournState(t) === "soon" ? "📝 Infos & Anmeldung" : "Ergebnisse ansehen →"}</a></section>` : ""; })()}
+    </div>
     ${mainTeam ? `<section class="card span-7 reveal"><h2>${esc(mainTeam.name)} · ${esc(mainTeam.league)} <a href="#/mannschaft/${mainTeam.id}">Mannschaft →</a></h2>${leagueTable(mainTeam, true)}</section>` : ""}
   </div>`;
 }

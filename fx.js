@@ -153,12 +153,12 @@ export function countUp(root = document) {
 
 // ------------------------------------------------------------------ Einblenden beim Scrollen
 const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
-  for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-}, { rootMargin: "0px 0px -8% 0px" }) : null;
+  let k = 0;
+  for (const e of es) if (e.isIntersecting) { e.target.style.setProperty("--d", `${Math.min(k++, 5) * 45}ms`); e.target.classList.add("in"); io.unobserve(e.target); }
+}, { rootMargin: "0px 0px 12% 0px" }) : null;
 export function reveal(root = document, instant = false) {
   let i = 0;
   for (const el of root.querySelectorAll(".reveal")) {
-    el.style.setProperty("--d", `${Math.min(i++, 6) * 40}ms`);
     io && !reduced && !instant ? io.observe(el) : el.classList.add("in");
   }
 }
@@ -188,8 +188,34 @@ export function confetti() {
   requestAnimationFrame(step);
 }
 
+// ------------------------------------------------------------------ Überschriften: Buchstaben fliegen herein
+export function letters(root = document) {
+  if (reduced) return;
+  for (const el of root.querySelectorAll("h1:not(.grad), .section-title, .card > h2")) {
+    if (el.dataset.ltrs) continue;
+    el.dataset.ltrs = "1";
+    if (!el.closest(".reveal")) el.classList.add("reveal");
+    let i = 0;
+    for (const node of [...el.childNodes]) {
+      if (node.nodeType !== 3 || !node.textContent.trim()) continue;
+      const frag = document.createElement("span"); frag.className = "ltxt";
+      for (const part of node.textContent.split(/(\s+)/)) {
+        if (!part) continue;
+        if (/^\s+$/.test(part)) { frag.append(document.createTextNode(part)); continue; }
+        const w = document.createElement("span"); w.className = "lw"; w.setAttribute("aria-hidden", "true");
+        for (const ch of part) { const l = document.createElement("i"); l.textContent = ch; l.style.setProperty("--i", Math.min(i++, 28)); w.append(l); }
+        frag.append(w);
+      }
+      const label = document.createElement("span"); label.className = "sr-only"; label.textContent = node.textContent;
+      frag.append(label);
+      node.replaceWith(frag);
+    }
+  }
+}
+
 export function enhance(root = document, { instant = false } = {}) {
   tilt(root); if (!instant) countUp(root); else for (const el of root.querySelectorAll("[data-count]")) el.textContent = el.dataset.count + (el.dataset.suffix || "");
+  if (!instant) letters(root);
   reveal(root, instant);
   for (const c of root.querySelectorAll("canvas.rally")) rally(c);
 }

@@ -829,3 +829,24 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
   .hero.compact { grid-template-columns: 1fr; }
   .hero.compact canvas.rally { min-height: 170px; height: 170px; margin-top: -1.2rem; }
 }
+
+/* Überschriften: Buchstaben fliegen beim Auftauchen herein */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.lw { display: inline-block; white-space: nowrap; }
+.lw i { display: inline-block; font-style: normal; }
+.reveal:not(.in) .lw i { opacity: 0; }
+.reveal.in .lw i { animation: ltrin .55s cubic-bezier(.2, .9, .25, 1.15) both; animation-delay: calc(var(--i) * 16ms + var(--d, 0ms) + 60ms); }
+@keyframes ltrin { from { opacity: 0; transform: translate3d(-.3em, .65em, 0) rotate(-10deg) scale(.7); } 60% { opacity: 1; } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .reveal .lw i { animation: none !important; opacity: 1 !important; } }
+
+/* Startseite: linke Spalte als Stapel, damit keine Lücken entstehen */
+.stack { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.stack > .card:last-child { flex: 1; }
+.mini-games { list-style: none; margin: 0; padding: 0; }
+.mini-games li { display: grid; grid-template-columns: auto 1fr auto; gap: .6rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); }
+.mini-games li:first-child { border-top: 0; }
+.mini-games .wl { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: .68rem; font-weight: 800; }
+.mini-games .wl.w { background: var(--win); color: #04110a; } .mini-games .wl.l { background: var(--loss); color: #fff; }
+.mini-games .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-games .who small { display: block; color: var(--muted); font-size: .75rem; }
+.ltxt { display: inline; }
