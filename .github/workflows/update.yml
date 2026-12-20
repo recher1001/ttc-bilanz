@@ -1,11 +1,10 @@
-# Holt alle 30 Minuten die aktuellen Daten von click-TT und veröffentlicht sie.
+# Holt jede Stunde die aktuellen Daten von click-TT (mit Login) und veröffentlicht sie.
+# Zugangsdaten: Repository-Secrets CLICKTT_USER und CLICKTT_PASSWORD.
 # Läuft nur, wenn dieser Ordner das Hauptverzeichnis eines eigenen Repositorys ist.
 name: Daten aktualisieren
 on:
-  # Zeitplan pausiert: click-TT ist für Bayern nicht mehr öffentlich (nur noch mit Login).
-  # Wieder einschalten, sobald eine erlaubte Datenquelle eingerichtet ist.
-  # schedule:
-  #   - cron: "*/30 * * * *"
+  schedule:
+    - cron: "17 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -24,6 +23,9 @@ jobs:
           python-version: "3.12"
       - run: pip install -r updater/requirements.txt
       - run: python updater/update.py
+        env:
+          CLICKTT_USER: ${{ secrets.CLICKTT_USER }}
+          CLICKTT_PASSWORD: ${{ secrets.CLICKTT_PASSWORD }}
       - name: Änderungen speichern
         run: |
           git config user.name "ttc-bilanz-bot"

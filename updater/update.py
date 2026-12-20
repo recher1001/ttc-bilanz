@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Holt die öffentlichen Daten eines Vereins von click-TT und schreibt sie als JSON
+"""Holt die Daten eines Vereins von click-TT und schreibt sie als JSON
 für die Webseite (data/club.json, data/reports.json, data/history.json).
 
 Benutzung:
@@ -7,14 +7,17 @@ Benutzung:
     python updater/update.py            # nutzt updater/config.json
     python updater/update.py --dry-run  # nur abrufen und anzeigen, nichts schreiben
 
-Gelesen werden nur öffentliche click-TT-Seiten (Vereinsseite, Mannschaftsporträts,
-Gruppentabellen, Spielberichte, Mannschaftsmeldungen). Fertige Spielberichte werden
+Gelesen werden die click-TT-Seiten (Vereinsseite, Mannschaftsporträts, Gruppentabellen,
+Spielberichte, Mannschaftsmeldungen). In Bayern braucht click-TT inzwischen einen Login:
+Benutzername und Passwort kommen aus den Umgebungsvariablen CLICKTT_USER und
+CLICKTT_PASSWORD (bei GitHub als Repository-Secrets hinterlegt, nie in Dateien). Fertige Spielberichte werden
 nur einmal geladen und danach aus data/reports.json wiederverwendet.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import http.cookiejar
 import json
 import os
 import re
@@ -34,6 +37,10 @@ DATA = ROOT / "data"
 
 class Blocked(Exception):
     """click-TT verweigert den Zugriff (z. B. Bot-Schutz für Rechenzentrums-IPs)."""
+
+
+class LoginError(Exception):
+    """Anmeldung bei click-TT hat nicht geklappt (falsche Zugangsdaten, Captcha, neues Formular)."""
 
 
 # ---------------------------------------------------------------- Hilfsfunktionen
@@ -90,34 +97,52 @@ class Fetcher:
         self.base, self.ua, self.delay = base, user_agent, delay
         self.count = 0
         self._last = 0.0
+        self.final_url = base
+        # Cookies merken, damit die click-TT-Anmeldung für alle weiteren Seiten gilt
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def absolute(self, href: str) -> str:
         return urllib.parse.urljoin(self.base, href)
 
     def get(self, url: str) -> BeautifulSoup:
-        url = self.absolute(url)
+        return self._open(self.absolute(url))
+
+    def post(self, url: str, fields: dict, referer: str) -> BeautifulSoup:
+        return self._open(url, urllib.parse.urlencode(fields).encode(), referer)
+
+    def _open(self, url: str, data: bytes | None = None, referer: str | None = None) -> BeautifulSoup:
         wait = self.delay - (time.time() - self._last)
         if wait > 0:
             time.sleep(wait)
-        req = urllib.request.Request(url, headers={
+        headers = {
             "User-Agent": self.ua,
             "Accept": "text/html,application/xhtml+xml",
             "Accept-Language": "de-DE,de;q=0.9",
-        })
-        for attempt in range(3):
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if referer:
+            headers["Referer"] = referer
+            headers["Origin"] = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(referer))
+        req = urllib.request.Request(url, data=data, headers=headers)
+        for attempt in range(3 if data is None else 1):  # ein Login wird nie wiederholt
             try:
-                with urllib.request.urlopen(req, timeout=40) as r:
+                with self.opener.open(req, timeout=40) as r:
                     self.final_url = r.geturl()
                     raw = r.read()
                     charset = r.headers.get_content_charset() or "utf-8"
                 break
             except urllib.error.HTTPError as e:
+                if data is not None:
+                    self.final_url = e.geturl()
+                    raw, charset = e.read(), e.headers.get_content_charset() or "utf-8"
+                    break
                 if e.code in (401, 403, 429):
                     raise Blocked(f"HTTP {e.code} für {url}") from e
                 if e.code == 404 or attempt == 2:
                     raise RuntimeError(f"HTTP {e.code} für {url} (gelandet auf {e.geturl()})") from e
             except urllib.error.URLError:
-                if attempt == 2:
+                if attempt == 2 or data is not None:
                     raise
             time.sleep(3 * (attempt + 1))
         self._last = time.time()
@@ -126,6 +151,110 @@ class Fetcher:
         if "Access Denied" in html[:500] or "/verify?" in html[:2000]:
             raise Blocked(f"Zugriff verweigert für {url}")
         return BeautifulSoup(html, "html.parser")
+
+
+# ---------------------------------------------------------------- Anmeldung bei click-TT
+
+LOGIN_URL = "https://bttv.click-tt.de/cgi-bin/WebObjects/nuLigaTTDE.woa/wa/login?federation=ByTTV&region=DE"
+HOME_HOST = "click-tt.de"
+CAPTCHA_RE = re.compile(r"g-recaptcha|recaptcha/api|h-captcha|hcaptcha\.com|cf-turnstile|challenges\.cloudflare|frc-captcha|friendlycaptcha", re.I)
+
+
+def short_url(url: str) -> str:
+    u = urllib.parse.urlparse(url or "")
+    return f"{u.netloc}{u.path}"
+
+
+def describe_page(soup, url: str) -> str:
+    """Aufbau einer Seite für die Fehlersuche – nur Struktur, keine Werte."""
+    forms = []
+    for fm in soup.find_all("form"):
+        inputs = [f"{i.get('name') or '?'}:{(i.get('type') or i.name).lower()}" for i in fm.find_all(["input", "button", "select"])]
+        forms.append(f"{(fm.get('method') or 'get').upper()} {short_url(urllib.parse.urljoin(url, fm.get('action') or url))} [{', '.join(inputs)}]")
+    scripts = sorted({urllib.parse.urlparse(urllib.parse.urljoin(url, sc['src'])).netloc + urllib.parse.urlparse(sc['src']).path
+                      for sc in soup.find_all("script", src=True)})[:8]
+    title = norm(soup.title.get_text()) if soup.title else ""
+    captcha = "ja" if CAPTCHA_RE.search(str(soup)) else "nein"
+    return f"Seite {short_url(url)} '{title}' Formulare={forms or '-'} Skripte={scripts or '-'} Captcha={captcha}"
+
+
+def form_fields(form) -> dict:
+    data = {}
+    for inp in form.find_all(["input", "select", "textarea"]):
+        name, kind = inp.get("name"), (inp.get("type") or "text").lower()
+        if not name or kind in ("submit", "button", "image", "reset"):
+            continue
+        if kind in ("checkbox", "radio") and not inp.has_attr("checked"):
+            continue
+        if inp.name == "select":
+            opt = inp.find("option", selected=True) or inp.find("option")
+            data[name] = opt.get("value", "") if opt else ""
+        else:
+            data[name] = inp.get("value", "")
+    button = form.find(lambda t: t.name in ("button", "input") and (t.get("type") or "submit").lower() == "submit" and t.get("name"))
+    if button:
+        data[button["name"]] = button.get("value", "")
+    return data
+
+
+def user_field(form):
+    for inp in form.find_all("input"):
+        kind, name = (inp.get("type") or "text").lower(), inp.get("name") or ""
+        if kind == "email" or (kind == "text" and re.search(r"user|login|mail|name|benutzer|kennung|account", name + " " + (inp.get("id") or ""), re.I)):
+            return name
+    texts = [i.get("name") for i in form.find_all("input") if (i.get("type") or "text").lower() == "text" and i.get("name")]
+    return texts[0] if texts else None
+
+
+def login(f: Fetcher, user: str, password: str | None):
+    """Mit dem eigenen click-TT-Zugang anmelden (ganz normales Login-Formular).
+    Ohne Passwort wird nur das Formular angeschaut (zur Fehlersuche)."""
+    soup = f.get(LOGIN_URL)
+    url = f.final_url
+    for step in range(3):  # manche Anmeldungen fragen erst den Benutzernamen, dann das Passwort
+        if CAPTCHA_RE.search(str(soup)):
+            raise LoginError("Die Anmeldeseite verlangt ein Captcha – das wird nicht umgangen. " + describe_page(soup, url))
+        form = next((fm for fm in soup.find_all("form") if fm.find("input", attrs={"type": "password"})), None)
+        two_step = None
+        if form is None:
+            two_step = next((fm for fm in soup.find_all("form") if user_field(fm)), None)
+            if two_step is None:
+                if step and HOME_HOST in urllib.parse.urlparse(url).netloc:
+                    return  # angemeldet und zurück bei click-TT
+                raise LoginError("Kein Anmeldeformular gefunden. " + describe_page(soup, url))
+        if password is None:
+            raise LoginError("Zugangsdaten fehlen (Secrets CLICKTT_USER / CLICKTT_PASSWORD). " + describe_page(soup, url))
+        fm = form or two_step
+        fields = form_fields(fm)
+        uf = user_field(fm)
+        if uf:
+            fields[uf] = user
+        if form is not None:
+            fields[form.find("input", attrs={"type": "password"})["name"]] = password
+        action = urllib.parse.urljoin(url, fm.get("action") or url)
+        if (fm.get("method") or "get").lower() != "post":
+            raise LoginError("Das Anmeldeformular schickt per GET – abgebrochen, damit das Passwort nicht in einer Adresse landet. " + describe_page(soup, url))
+        soup = f.post(action, fields, referer=url)
+        url = f.final_url
+        if form is not None:
+            break
+    for _ in range(3):  # Weiterleitungs-Formulare (nur versteckte Felder), die sonst JavaScript abschickt
+        auto = next((fm for fm in soup.find_all("form") if fm.find("input") and all(
+            (i.get("type") or "text").lower() in ("hidden", "submit") for i in fm.find_all("input"))), None)
+        if auto is None or soup.find("input", attrs={"type": "password"}):
+            break
+        action = urllib.parse.urljoin(url, auto.get("action") or url)
+        if (auto.get("method") or "get").lower() == "post":
+            soup = f.post(action, form_fields(auto), referer=url)
+        else:
+            soup = f.get(action + ("&" if "?" in action else "?") + urllib.parse.urlencode(form_fields(auto)))
+        url = f.final_url
+    if soup.find("input", attrs={"type": "password"}):
+        hint = soup.find(class_=re.compile(r"error|alert|danger|message|feedback", re.I))
+        hint = norm(hint.get_text(" ", strip=True))[:160] if hint else ""
+        raise LoginError(f"Anmeldung abgelehnt{': ' + hint if hint else ''} – Benutzername/Passwort in den Secrets prüfen. " + describe_page(soup, url))
+    if HOME_HOST not in urllib.parse.urlparse(url).netloc:
+        raise LoginError("Nach der Anmeldung nicht zu click-TT zurückgekommen. " + describe_page(soup, url))
 
 
 # ---------------------------------------------------------------- Tabellen lesen
@@ -404,6 +533,20 @@ def run(cfg, dry_run=False):
         return bool(own_tokens) and all(t in n for t in own_tokens)
     old_reports = load_json(DATA / "reports.json", {})
     history = load_json(DATA / "history.json", {})
+    old_club = load_json(DATA / "club.json", {})
+    now = dt.datetime.now(dt.timezone.utc)
+    # Gegner-Aufstellungen ändern sich selten: höchstens einmal am Tag neu laden
+    roster_cache, roster_stamp = {}, now.isoformat(timespec="seconds")
+    if not old_club.get("demo") and old_club.get("opponentsFetched"):
+        if now - dt.datetime.fromisoformat(old_club["opponentsFetched"]) < dt.timedelta(hours=20):
+            roster_cache, roster_stamp = old_club.get("opponents", {}), old_club["opponentsFetched"]
+
+    user, password = os.environ.get("CLICKTT_USER", "").strip(), os.environ.get("CLICKTT_PASSWORD") or None
+    if user and password:
+        login(f, user, password)
+        print("Bei click-TT angemeldet.", flush=True)
+    elif user or password or os.environ.get("GITHUB_ACTIONS"):
+        login(f, user, None)  # wirft LoginError mit Beschreibung des Formulars
 
     try:
         club = f.get(club_url)
@@ -491,6 +634,9 @@ def run(cfg, dry_run=False):
             for r in table:
                 if r.get("own") or not r.get("url") or r["team"] in opponents.get(team_id, {}):
                     continue
+                if r["team"] in roster_cache.get(team_id, {}):
+                    opponents.setdefault(team_id, {})[r["team"]] = roster_cache[team_id][r["team"]]
+                    continue
                 try:
                     roster = parse_bilanz(f.get(r["url"]))
                     for p in roster:
@@ -537,6 +683,7 @@ def run(cfg, dry_run=False):
         "teams": out_teams,
         "players": club_players,
         "opponents": opponents,
+        "opponentsFetched": roster_stamp if roster_cache else now.isoformat(timespec="seconds"),
     }
     print(f"Fertig: {f.count} Seiten abgerufen, {len(reports)} Spielberichte, {len(club_players)} Spieler.")
     if dry_run:
@@ -554,16 +701,17 @@ def notice(msg: str, level: str = "notice"):
     print(f"::{level}::{msg}" if os.environ.get("GITHUB_ACTIONS") else msg, flush=True)
 
 
-def write_status(ok: bool, message: str):
+def write_status(ok: bool, message: str, login: str | None = None):
     """data/status.json nur bei Änderung neu schreiben, damit nicht jeder Lauf einen Commit erzeugt."""
     path = DATA / "status.json"
     old = load_json(path, {})
-    if old.get("ok") == ok and old.get("message") == message:
+    if old.get("ok") == ok and old.get("message") == message and old.get("login") == login:
         return
     DATA.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"ok": ok, "message": message,
-                                "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")},
-                               ensure_ascii=False), "utf-8")
+    data = {"ok": ok, "message": message, "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    if login:
+        data["login"] = login
+    path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
 
 
 def main():
@@ -572,10 +720,27 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     cfg = json.loads(Path(args.config).read_text("utf-8"))
+    scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    status = load_json(DATA / "status.json", {})
+    if scheduled and not os.environ.get("CLICKTT_PASSWORD"):
+        notice("Keine click-TT-Zugangsdaten hinterlegt – nichts zu tun.")
+        return
+    if scheduled and status.get("login") == "rejected":
+        since = dt.datetime.fromisoformat(status["since"])
+        if dt.datetime.now(dt.timezone.utc) - since < dt.timedelta(hours=23):
+            # Nach einem abgelehnten Login nur einmal am Tag neu versuchen, damit das Konto nicht gesperrt wird
+            notice("Letzter Login wurde abgelehnt – neuer Versuch erst morgen oder per Hand gestartet.")
+            return
     try:
         run(cfg, args.dry_run)
         if not args.dry_run and "HIER_VEREINSNUMMER" not in cfg["clubUrl"]:
             write_status(True, "ok")
+    except LoginError as e:
+        rejected = str(e).startswith(("Anmeldung abgelehnt", "Die Anmeldeseite verlangt"))
+        write_status(False, f"Login: {e}"[:1800], login="rejected" if rejected else "problem")
+        notice(f"click-TT-Login: {e}", "warning")
+        if not os.environ.get("GITHUB_ACTIONS"):
+            sys.exit(str(e))
     except Blocked as e:
         write_status(False, f"gesperrt: {e}")
         # Bestehende Daten bleiben unverändert; kein Umgehen des Schutzes.

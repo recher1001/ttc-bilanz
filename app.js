@@ -136,7 +136,9 @@ async function load(initial = false) {
     const [reports, history, status] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null)]);
     const sb = $("#status-banner");
     sb.hidden = !status || status.ok;
-    if (status && !status.ok) sb.innerHTML = `<strong>Automatischer Abruf klappt gerade nicht</strong> (seit ${new Date(status.since).toLocaleString("de-DE")}). Angezeigt werden die letzten erfolgreich geladenen Daten.`;
+    if (status && !status.ok) sb.innerHTML = status.login === "rejected"
+      ? `<strong>click-TT hat die Anmeldung abgelehnt</strong> (seit ${new Date(status.since).toLocaleString("de-DE")}). Benutzername und Passwort in den GitHub-Secrets prüfen. Angezeigt werden die letzten geladenen Daten.`
+      : `<strong>Automatischer Abruf klappt gerade nicht</strong> (seit ${new Date(status.since).toLocaleString("de-DE")}). Angezeigt werden die letzten erfolgreich geladenen Daten.`;
     const before = S.club ? new Set(allMatches().filter((m) => m.result).map((m) => m.id)) : null;
     for (const t of club.teams || []) for (const m of t.matches) m.team = t;
     Object.assign(S, { club, reports, history, stamp: club.generated });

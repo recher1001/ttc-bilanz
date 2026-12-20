@@ -4,6 +4,6 @@
   "season": "2026/27",
   "fetchOpponentRosters": true,
   "delaySeconds": 2.0,
-  "userAgent": "ttc-bilanz/1.0 (private Vereinsseite; Abruf hoechstens alle 30 Minuten)",
+  "userAgent": "ttc-bilanz/1.0 (private Vereinsseite; Abruf hoechstens einmal pro Stunde)",
   "clubWebsite": "https://www.ttc1992muenchen.de/"
 }

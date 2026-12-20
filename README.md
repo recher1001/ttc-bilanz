@@ -61,37 +61,42 @@ GitHub Pages ist mit einem kostenlosen GitHub-Konto nur für **öffentliche** Re
 ## Echte Daten holen
 
 Die Daten stammen aus click-TT, der offiziellen Ergebnisdatenbank der Verbände, aus der auch mytischtennis.de seine
-Daten bezieht. Das Skript liest die öffentlichen Seiten des Vereins: Mannschaften, Tabellen, Spielpläne,
-Spielberichte, Spielerbilanzen und Mannschaftsmeldungen (Q-TTR).
+Daten bezieht. Das Skript liest die Seiten des Vereins: Mannschaften, Tabellen, Spielpläne, Spielberichte,
+Spielerbilanzen und Mannschaftsmeldungen (Q-TTR).
 
-1. Die Vereinsseite des TTC 1992 München auf `bttv.click-tt.de` **oder** auf `mytischtennis.de` öffnen und die
-   Adresse aus der Adresszeile in `updater/config.json` bei `clubUrl` eintragen.
-2. Python 3 installieren, dann im Ordner:
+In Bayern ist click-TT nur noch **mit Anmeldung** lesbar. Das Skript meldet sich deshalb mit einem eigenen
+click-TT-Zugang an, über das ganz normale Anmeldeformular.
 
-   ```sh
-   pip install -r updater/requirements.txt
-   python updater/update.py
-   ```
+**Zugang hinterlegen (einmalig):**
 
-3. Die erzeugten Dateien in `data/` hochladen (committen und pushen), dann zeigt die Seite die echten Daten.
+1. Im Repository auf GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
+2. Secret `CLICKTT_USER` mit dem click-TT-Benutzernamen (bzw. der E-Mail-Adresse) anlegen.
+3. Secret `CLICKTT_PASSWORD` mit dem Passwort anlegen.
+4. Unter **Actions → Daten aktualisieren → Run workflow** einmal von Hand starten.
 
-**Automatisch aktualisieren** – zwei Wege:
+Secrets sind verschlüsselt, niemand kann sie auf GitHub wieder ansehen, auch nicht in den Protokollen. Sie stehen
+in keiner Datei des Repositorys.
 
-- **Über GitHub** (`.github/workflows/update.yml`, alle 30 Minuten): läuft von allein, sobald der Ordner ein eigenes
-  Repository ist. Die Seiten von click-TT und mytischtennis sperren aber oft Zugriffe von Rechenzentren. Das Skript
-  bricht dann mit einer klaren Meldung ab und lässt die vorhandenen Daten unverändert.
-- **Vom eigenen PC**: `updater/update-and-push.bat` (Windows, über die Aufgabenplanung z. B. alle 30 Minuten) oder
-  `updater/update-and-push.sh` (Mac/Linux über cron) holen die Daten und laden sie hoch.
+**Automatisch aktualisieren:** Danach läuft `.github/workflows/update.yml` **jede Stunde** von allein. Fertige
+Spielberichte werden nur einmal geladen, die Aufstellungen der Gegner einmal am Tag. Wird die Anmeldung abgelehnt
+(z. B. nach einer Passwortänderung), versucht das Skript es nur noch einmal am Tag, damit das Konto nicht gesperrt
+wird. Auf der Seite erscheint dann ein Hinweis. Ein Captcha auf der Anmeldeseite umgeht das Skript nicht.
 
-Das Skript wartet zwischen zwei Abrufen 2 Sekunden, lädt fertige Spielberichte nur einmal und versucht nicht,
-Captchas oder Zugriffssperren zu umgehen.
+**Vom eigenen PC** geht es auch: `CLICKTT_USER` und `CLICKTT_PASSWORD` als Umgebungsvariablen setzen, dann
+
+```sh
+pip install -r updater/requirements.txt
+python updater/update.py
+```
+
+oder `updater/update-and-push.bat` / `updater/update-and-push.sh` (holen die Daten und laden sie hoch).
 
 ### Hinweis zu den Daten
 
 - Gezeigt werden die **Q-TTR-Werte** aus den Mannschaftsmeldungen. Die tagesaktuellen TTR-Werte sind nur bei
   mytischtennis.de mit Anmeldung sichtbar. Der Verlauf entsteht, weil das Skript jede Änderung in `data/history.json` speichert.
-- Die Seite zeigt Namen und Ergebnisse von Spielern. Wenn sie öffentlich ist, sollte der Verein damit
-  einverstanden sein.
+- Die Seite zeigt Namen und Ergebnisse von Spielern. GitHub-Pages-Seiten kann jeder mit dem Link öffnen. Damit sie
+  nicht bei Google auftaucht, sperrt sie Suchmaschinen aus (`robots.txt` und `noindex`).
 
 ## Aufbau
 
