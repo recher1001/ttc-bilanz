@@ -6,7 +6,7 @@ import { enhance, confetti } from "./fx.js";
 const REFRESH_MS = 60_000;
 const $ = (s, el = document) => el.querySelector(s);
 const app = $("#app");
-const S = { club: null, reports: {}, history: {}, me: localStorage.getItem("ttc.me"), stamp: null };
+const S = { club: null, reports: {}, history: {}, tourn: [], me: localStorage.getItem("ttc.me"), stamp: null };
 
 // ------------------------------------------------------------------ Hilfen
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -80,7 +80,11 @@ function computeLive() {
       const o = qIdx[nameKey(g.opponents[0])]; if (!o) continue;
       (byMatch.get(g.match.id) || byMatch.set(g.match.id, { m: g.match, list: [] }).get(g.match.id)).list.push({ o, won: g.won });
     }
-    for (const { m, list } of byMatch.values()) {
+    for (const g of tournGamesOf(p.id).filter((g) => !g.double && g.date && g.date >= since && g.oppTtr)) {
+      const k = "t:" + g.t.id;
+      (byMatch.get(k) || byMatch.set(k, { m: { date: g.date, id: k, tournament: g.t }, list: [] }).get(k)).list.push({ o: g.oppTtr, won: g.won });
+    }
+    for (const { m, list } of [...byMatch.values()].sort((a, b) => (a.m.date || "").localeCompare(b.m.date || ""))) {
       const exp = list.reduce((a, x) => a + winProb(v, x.o), 0), won = list.filter((x) => x.won).length;
       const d = Math.round((won - exp) * 16);
       v += d; steps.push({ date: m.date, match: m, delta: d, value: v });
@@ -90,7 +94,8 @@ function computeLive() {
 }
 // Ohne Q-TTR (z. B. neu im Verein): Leistungswert aus den Einzeln gegen Gegner mit bekanntem TTR schätzen
 function guessTtr(p, qIdx) {
-  const list = gamesOf(p.id).filter((g) => !g.double).map((g) => ({ o: qIdx[nameKey(g.opponents[0])], won: g.won })).filter((x) => x.o);
+  const list = [...gamesOf(p.id).filter((g) => !g.double).map((g) => ({ o: qIdx[nameKey(g.opponents[0])], won: g.won })),
+    ...tournGamesOf(p.id).filter((g) => !g.double).map((g) => ({ o: g.oppTtr, won: g.won }))].filter((x) => x.o);
   const v = perfRating(list);
   return v ? { value: v, estimated: true, guess: true, n: list.length, since: null, steps: [] } : null;
 }
@@ -154,6 +159,21 @@ function gamesOf(pid) {
   return out.sort((a, b) => (b.match.date || "").localeCompare(a.match.date || ""));
 }
 
+// Turnierspiele eines Vereinsspielers (aus dem öffentlichen Turnierkalender)
+function tournGamesOf(pid) {
+  const out = [];
+  for (const t of S.tourn || []) for (const c of t.competitions || []) for (const m of c.matches || []) {
+    const side = m.a.some((n) => nameKey(n) === pid) ? "a" : m.b.some((n) => nameKey(n) === pid) ? "b" : null;
+    if (!side) continue;
+    const o = side === "a" ? "b" : "a";
+    const res = side === "a" ? m.result : [...m.result].reverse();
+    const sets = m.sets.map((x) => { const [p, q] = x.split(":").map(Number); return side === "a" ? [p, q] : [q, p]; });
+    out.push({ t, c, m, won: m.winner === side, double: m.a.length > 1, opponents: m[o], oppTtr: (m["ttr" + o.toUpperCase()] || [])[0] ?? null,
+      partner: m[side].filter((n) => nameKey(n) !== pid), res, sets, date: m.date || t.date });
+  }
+  return out.sort((a, b) => (b.date || "").localeCompare(a.date || "") || 0);
+}
+
 // ------------------------------------------------------------------ Laden + Live-Update
 async function getJSON(path) {
   const r = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
@@ -164,7 +184,8 @@ async function load(initial = false) {
   try {
     const club = await getJSON("data/club.json");
     if (!initial && club.generated === S.club?.generated) return updateStatus();
-    const [reports, history, status] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null)]);
+    const [reports, history, status, tourn] = await Promise.all([getJSON("data/reports.json").catch(() => ({})), getJSON("data/history.json").catch(() => ({})), getJSON("data/status.json").catch(() => null), getJSON("data/tournaments.json").catch(() => null)]);
+    S.tourn = Object.values(tourn?.tournaments || {}).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     const sb = $("#status-banner");
     sb.hidden = !status || status.ok;
     if (status && !status.ok) sb.innerHTML = status.login === "rejected"
@@ -348,6 +369,8 @@ function viewHome() {
     <section class="card reveal"><h2>${myTeams ? `Nächste Spiele <span class="muted small">${esc(myTitle)}</span>` : "Nächste Spiele"} <a href="#/termine?f=${myTeams ? "mine-open" : "open&t=all"}">alle</a></h2><ul class="match-list">${myUpcoming.slice(0, 6).map((m) => matchRow(m, { showTeam: !myTeams || myTeams.length > 1 })).join("") || `<li class="empty">Keine anstehenden Spiele.</li>`}</ul></section>
     <section class="card reveal"><h2>Letzte Ergebnisse <a href="#/termine?f=done&t=all">alle</a></h2><ul class="match-list">${recent.slice(0, 6).map((m) => matchRow(m, { showTeam: true })).join("") || `<li class="empty">Noch keine Ergebnisse.</li>`}</ul></section>
   </div>
+  ${(() => { const tl = (S.tourn || []).filter((t) => tournState(t) !== "past" || t.date >= new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10)).slice(0, 3);
+    return tl.length ? `<h2 class="section-title">🏅 Turniere <a class="small" href="#/turniere" style="margin-left:.5rem">alle</a></h2><div class="grid">${tl.map(tournCard).join("")}</div>` : ""; })()}
   <h2 class="section-title">Mannschaften</h2>${teamCards()}`;
   return html;
 }
@@ -488,6 +511,13 @@ function viewPlayer(id) {
       ${st.upsets ? `<p class="small" style="margin-top:.75rem"><span class="tag upset">🔥 ${st.upsets} Sieg${st.upsets > 1 ? "e" : ""} gegen höher bewertete Gegner</span></p>` : ""}</section>
     <section class="card reveal"><h2>Gegen wen am häufigsten?</h2>${rivals(st)}</section>
   </div>
+  ${(() => { const tg = tournGamesOf(id); if (!tg.length) return ""; const w = tg.filter((g) => g.won).length;
+    return `<section class="card reveal" style="margin-bottom:1rem"><h2>🏅 Turniere <span class="muted small">${tg.length} Spiele · ${w}:${tg.length - w}</span> <a href="#/turniere">alle Turniere</a></h2>
+    ${tg.map((g) => { const exp = !g.double && g.oppTtr && liveOf(id) ? winProb(liveOf(id), g.oppTtr) : null;
+      return `<a class="match" href="#/turnier/${encodeURIComponent(g.t.id)}"><div class="when">${fmtDate(g.date)}<br>${esc(g.c.class || "")}</div>
+      <div class="teams"><div>${g.double ? `<strong>Doppel</strong> mit ${esc(g.partner.join(", "))} gegen ` : "gegen "}${esc(g.opponents.join(" / "))}${g.oppTtr ? ` <span class="muted">(${g.oppTtr})</span>` : ""}</div>
+        <div class="meta">${esc(g.t.name)} · ${g.sets.map((x) => x.join(":")).join(", ")}${exp != null ? ` · Chance ${Math.round(exp * 100)}%` : ""} ${exp != null && g.won && exp < .4 ? `<span class="tag upset">Überraschung</span>` : ""}</div></div>
+      ${pill(g.res, g.won ? "win" : "loss")}</a>`; }).join("")}</section>`; })()}
   <section class="card reveal"><h2>Alle Spiele <span class="muted small">${games.length} Spiele</span></h2>
     ${games.length ? games.map((g) => {
       const o = !g.double && idx[nameKey(g.opponents[0])];
@@ -635,6 +665,59 @@ function viewDates(params) {
     ${future ? `<div class="term-bar"><button class="btn primary" data-action="ics-list">📅 ${future > 1 ? `Alle ${future} kommenden Spiele` : "Das kommende Spiel"}${teamName ? " " + esc(teamName) : ""} in den Kalender</button></div>` : ""}
     ${Object.entries(byMonth).map(([mo, ms]) => `<section class="card" style="margin-bottom:1rem"><h2>${mo === "offen" ? "Ohne Termin" : new Date(mo + "-01T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h2>
       <ul class="match-list">${ms.map((m) => matchRow(m, { showTeam })).join("")}</ul></section>`).join("") || `<div class="card empty">${termFilter === "open" ? "Keine anstehenden Spiele." : "Keine Spiele."}</div>`}`;
+}
+
+// ------------------------------------------------------------------ Turniere
+const tournDates = (t) => (t.dateTo && t.dateTo !== t.date ? `${fmtDate(t.date)} – ${fmtDate(t.dateTo, true)}` : fmtDate(t.date, true));
+const tournState = (t) => { const d = today(); return t.date > d ? "soon" : (t.dateTo || t.date) >= d ? "live" : "past"; };
+function ourStats(c, p) {
+  const ms = (c.matches || []).filter((m) => m.a.length === 1 && [m.a[0], m.b[0]].some((n) => nameKey(n) === nameKey(p.name)));
+  const w = ms.filter((m) => (nameKey(m.a[0]) === nameKey(p.name)) === (m.winner === "a")).length;
+  return { w, l: ms.length - w, n: ms.length };
+}
+function tournCard(t) {
+  const st = tournState(t);
+  const people = t.competitions.flatMap((c) => c.ours.map((p) => ({ p, c, s: ourStats(c, p) })));
+  return `<a class="card tourn reveal ${st}" href="#/turnier/${encodeURIComponent(t.id)}">
+    <div class="spread"><div class="eyebrow">${tournDates(t)} · ${esc(t.region || "")}</div>${st === "live" ? `<span class="tag hot"><span class="dot"></span> Läuft</span>` : st === "soon" ? `<span class="tag spec">angemeldet</span>` : ""}</div>
+    <h3>${esc(t.name)}</h3>
+    <div class="tourn-people">${people.map(({ p, c, s }) => `<span class="tp"><strong>${esc(p.name)}</strong> <span class="muted small">${esc(c.class || c.name)}</span>${s.n ? ` <span class="pill ${s.w >= s.l ? "win" : "loss"}">${s.w}:${s.l}</span>` : ""}${p.place ? ` <span class="tag ${/^[123]$/.test(p.place) ? "upset" : ""}">${/^1$/.test(p.place) ? "🥇" : /^2$/.test(p.place) ? "🥈" : /^3$/.test(p.place) ? "🥉" : ""} Platz ${esc(p.place)}</span>` : ""}</span>`).join("")}</div>
+  </a>`;
+}
+function viewTournaments() {
+  const list = S.tourn || [];
+  const live = list.filter((t) => tournState(t) === "live"), soon = list.filter((t) => tournState(t) === "soon").reverse(), past = list.filter((t) => tournState(t) === "past");
+  const sec = (title, l) => (l.length ? `<h2 class="section-title">${title}</h2><div class="grid">${l.map(tournCard).join("")}</div>` : "");
+  return `<h1>Turniere</h1>
+    <p class="muted" style="margin-top:-.4rem">Alle Turniere aus dem click-TT-Turnierkalender (Oberbayern und Bayern), bei denen Spieler von uns gemeldet sind – mit Gegnern, Sätzen und Platzierung. Läuft ein Turnier gerade, aktualisiert es sich automatisch.</p>
+    ${sec("🔴 Gerade", live)}${sec("📅 Kommend", soon)}${sec("Vergangen", past)}
+    ${list.length ? "" : `<div class="card empty">Gerade keine Turniere mit Spielern von uns gefunden. Sobald jemand gemeldet ist, erscheint es hier.</div>`}`;
+}
+function viewTournament(id) {
+  const t = (S.tourn || []).find((x) => x.id === id);
+  if (!t) return notFound();
+  const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
+  const comps = t.competitions.map((c) => {
+    const ours = new Set(c.ours.map((p) => nameKey(p.name)));
+    const rows = (c.matches || []).map((m) => {
+      const side = m.a.some((n) => ours.has(nameKey(n))) ? "a" : "b", o = side === "a" ? "b" : "a";
+      const won = m.winner === side, res = side === "a" ? m.result : [...m.result].reverse();
+      const my = (m["ttr" + side.toUpperCase()] || [])[0], their = (m["ttr" + o.toUpperCase()] || [])[0];
+      const exp = my && their && m.a.length === 1 ? winProb(my, their) : null;
+      const sets = m.sets.map((x) => { const [p, q] = x.split(":"); return side === "a" ? `${p}:${q}` : `${q}:${p}`; });
+      return `<div class="tmatch"><div class="when small muted">${esc((m.round || "").replace(/^Endrunde\s*/, ""))}${m.time ? ` · ${esc(m.time)}` : ""}</div>
+        <div class="teams"><div><strong>${m[side].map(link).join(" / ")}</strong> <span class="muted">gegen</span> ${m[o].map(esc).join(" / ")}${their ? ` <span class="muted small">(${their})</span>` : ""}</div>
+          <div class="meta">${sets.join(", ")}${exp != null ? ` · Chance vorher ${Math.round(exp * 100)}%` : ""} ${exp != null && won && exp < .4 ? `<span class="tag upset">Überraschung</span>` : ""}</div></div>
+        ${pill(res, won ? "win" : "loss")}</div>`;
+    }).join("");
+    return `<section class="card reveal" style="margin-bottom:1rem"><div class="spread"><h2 style="margin:0">${esc(c.name)} <span class="muted small">${esc(c.class)}</span></h2><span class="muted small">${esc(c.when)} · ${c.field} Teilnehmer</span></div>
+      <div class="tourn-people" style="margin:.8rem 0">${c.ours.map((p) => { const s = ourStats(c, p); return `<span class="tp"><strong>${link(p.name)}</strong> <span class="muted small">Q-TTR ${p.ttr ?? "–"}</span>${s.n ? ` <span class="pill ${s.w >= s.l ? "win" : "loss"}">${s.w}:${s.l}</span>` : ""}${p.place ? ` <span class="tag upset">Platz ${esc(p.place)}</span>` : ""}</span>`; }).join("")}</div>
+      ${rows || `<div class="muted small">${c.hasResults ? "Noch keine Spiele von uns eingetragen." : "Ergebnisse sind noch nicht veröffentlicht – kommen automatisch, sobald der Ausrichter sie einträgt."}</div>`}</section>`;
+  }).join("");
+  return `<div class="card hero-mini reveal" style="margin-bottom:1rem;padding:1.5rem"><div class="streaks"></div>
+      <div class="eyebrow">${tournDates(t)} · ${esc(t.region || "")}</div><h1 style="margin:.3rem 0">${esc(t.name)}</h1>
+      <div class="row">${tournState(t) === "live" ? `<span class="tag hot"><span class="dot"></span> Läuft – aktualisiert sich automatisch</span>` : ""}<a class="btn ghost" href="${esc(t.url)}" target="_blank" rel="noopener">In click-TT ansehen ↗</a></div></div>
+    ${comps}`;
 }
 
 // ------------------------------------------------------------------ Halle: wann ist bei uns ein Heimspiel?
@@ -930,7 +1013,7 @@ function render() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const view = {
     "": () => viewHome(), mannschaften: viewTeams, mannschaft: () => viewTeam(parts[1], params.get("tab")),
-    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), halle: viewHall, rechner: viewCalc,
+    spieler: () => viewPlayer(parts[1]), spiel: () => viewMatch(parts[1]), gegner: () => viewOpponent(parts[1], parts[2]), termine: () => viewDates(params), halle: viewHall, turniere: viewTournaments, turnier: () => viewTournament(parts[1]), rechner: viewCalc,
   }[parts[0] || ""] || notFound;
   const y = render.lastPath === path ? scrollY : 0;
   const changed = render.lastPath !== path;
@@ -951,7 +1034,7 @@ function render() {
   render.lastPath = path;
   for (const a of document.querySelectorAll("#nav a")) {
     const target = a.getAttribute("href").slice(2).split("/")[0];
-    a.classList.toggle("active", target === (["mannschaft", "gegner"].includes(parts[0]) ? "mannschaften" : parts[0] || ""));
+    a.classList.toggle("active", target === (["mannschaft", "gegner"].includes(parts[0]) ? "mannschaften" : parts[0] === "turnier" ? "turniere" : parts[0] || ""));
   }
 }
 window.addEventListener("hashchange", render);

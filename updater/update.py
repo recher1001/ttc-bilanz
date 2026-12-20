@@ -698,6 +698,162 @@ def load_json(path: Path, default):
         return default
 
 
+# ---------------------------------------------------------------- Turniere (öffentlicher Turnierkalender)
+
+def parse_tournament_rows(soup):
+    out = []
+    for t in read_tables(soup):
+        if "Turnier" not in t["headers"]:
+            continue
+        for r in t["rows"]:
+            link = next((l for c in r for l in c["links"] if "tournamentCalendarDetail" in l), None)
+            if not link:
+                continue
+            dates = DATE_RE.findall(r[0]["plain"])
+            iso = [f"{(int(y) + 2000 if int(y) < 100 else int(y)):04d}-{int(m):02d}-{int(d):02d}" for d, m, y in dates]
+            name_cell = r[1] if len(r) > 1 else r[0]
+            out.append({"id": query_param(link, "tournament"), "url": link, "date": iso[0] if iso else None,
+                        "dateTo": iso[-1] if iso else None, "text": name_cell["plain"],
+                        "region": r[2]["plain"] if len(r) > 2 else "", "ages": r[4]["plain"] if len(r) > 4 else ""})
+    return out
+
+
+def parse_tournament_matches(soup):
+    """Turnier-Spielergebnisse: Runde, Zeit, Spieler, Gegner, Sätze, Ergebnis."""
+    out = []
+    for t in read_tables(soup):
+        h = t["headers"]
+        p_c, o_c = find_col(h, r"^Spieler"), find_col(h, r"^Gegner")
+        if p_c is None or o_c is None:
+            continue
+        set_cols = [i for i, x in enumerate(h) if re.fullmatch(r"\d\.", x)]
+        res_c = find_col(h, r"^Sätze")
+        rnd = None
+        for r in t["rows"]:
+            texts = [c["plain"] for c in r]
+            if len(set(texts)) == 1:
+                rnd = texts[0]
+                continue
+            if texts[0].startswith("Tag") or len(texts) <= max(p_c, o_c):
+                continue
+            a, b = texts[p_c], texts[o_c]
+            if not a or not b:
+                continue
+            sets = [x for x in (texts[i] for i in set_cols if i < len(texts)) if re.fullmatch(r"\d+:\d+", x)]
+            res = pair(texts[res_c]) if res_c is not None and res_c < len(texts) else None
+            if not res:
+                continue
+            tm = DATE_RE.search(texts[0]); tt = TIME_RE.search(texts[0])
+            out.append({"round": rnd, "date": f"{tm.group(3)}-{int(tm.group(2)):02d}-{int(tm.group(1)):02d}" if tm else None,
+                        "time": f"{int(tt.group(1)):02d}:{tt.group(2)}" if tt else None,
+                        "a": [display_name(x) for x in a.split("/")], "b": [display_name(x) for x in b.split("/")],
+                        "sets": sets, "result": res, "winner": "a" if res[0] > res[1] else "b"})
+    return out
+
+
+def update_tournaments(f, club_nr, now, own_keys):
+    """Turniere der letzten 6 Wochen und der nächsten 4 Wochen, an denen Vereinsspieler teilnehmen."""
+    path = DATA / "tournaments.json"
+    cache = load_json(path, {"tournaments": {}})
+    today = now.date()
+    months = {today.replace(day=1)}
+    prev = (today.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+    months.add(prev)
+    nxt = (today.replace(day=28) + dt.timedelta(days=5)).replace(day=1)
+    months.add(nxt)
+    rows = []
+    for mth in sorted(months):
+        try:
+            rows += parse_tournament_rows(f.get(CT + f"tournamentCalendar?federation=ByTTV&date={mth.isoformat()}"))
+        except Blocked:
+            raise
+        except Exception as e:
+            print("  Turnierkalender übersprungen:", mth, e)
+    budget = [45]  # höchstens so viele Turnierseiten pro Lauf
+    lo, hi = (today - dt.timedelta(days=42)).isoformat(), (today + dt.timedelta(days=28)).isoformat()
+    for row in {r["id"]: r for r in rows}.values():
+        if not row["date"] or not (lo <= (row["dateTo"] or row["date"]) and row["date"] <= hi):
+            continue
+        # nur Turniere in Oberbayern oder bayernweit (Anreise aus München realistisch)
+        if not re.search(r"Oberbayern|Bayerisch|Bayern", row["region"] + " " + row["text"]):
+            continue
+        old = cache["tournaments"].get(row["id"])
+        end = row["dateTo"] or row["date"]
+        if old:
+            age = now - dt.datetime.fromisoformat(old["fetched"])
+            live = row["date"] <= today.isoformat() <= (dt.date.fromisoformat(end) + dt.timedelta(days=2)).isoformat()
+            done = old.get("final") and end < today.isoformat()
+            if done or (not live and age < dt.timedelta(hours=20)):
+                continue
+        if budget[0] <= 0:
+            break
+        try:
+            budget[0] -= 1
+            d = f.get(f.absolute(row["url"]))
+            title = norm((d.find("h1") or d).get_text(" ", strip=True))
+            comps = []
+            for t in read_tables(d):
+                if "Konkurrenzen" not in t["headers"]:
+                    continue
+                for r in t["rows"]:
+                    pl = next((x for c in r for x in c["links"] if "tournamentPlayerList" in x), None)
+                    res = next((x for c in r for x in c["links"] if "tournamentMatchesReport" in x), None)
+                    if pl:
+                        comps.append({"name": r[0]["plain"], "class": r[1]["plain"] if len(r) > 1 else "", "when": r[3]["plain"] if len(r) > 3 else "",
+                                      "pl": pl, "res": res, "id": query_param(pl, "competition")})
+            out_comps = []
+            # Während des Turniers nur die Konkurrenzen mit Vereinsspielern neu laden (spart Seitenabrufe)
+            if old and now - dt.datetime.fromisoformat(old["fetched"]) < dt.timedelta(hours=20):
+                known = {c["id"] for c in old["competitions"]}
+                comps = [c for c in comps if c["id"] in known]
+            for c in comps:
+                if budget[0] <= 0:
+                    break
+                budget[0] -= 1
+                plist = f.get(f.absolute(c["pl"]))
+                players, ours = [], []
+                for t in read_tables(plist):
+                    n_c, v_c = find_col(t["headers"], r"^Name"), find_col(t["headers"], r"^Verein")
+                    q_c, pl_c = find_col(t["headers"], r"Q-?TTR"), find_col(t["headers"], r"Platz")
+                    if n_c is None or v_c is None:
+                        continue
+                    for r in t["rows"]:
+                        nm = display_name(cell(r, n_c)["plain"])
+                        club = cell(r, v_c)["plain"]
+                        e = {"name": nm, "club": re.sub(r"\s*\(\d+\)\s*$", "", club), "ttr": to_int(cell(r, q_c)["plain"]) if q_c is not None else None,
+                             "place": cell(r, pl_c)["plain"] if pl_c is not None else None}
+                        e["place"] = None if e["place"] in ("", "-") else e["place"]
+                        players.append(e)
+                        if f"({club_nr})" in club or name_key(nm) in own_keys and "1992" in club:
+                            ours.append(e)
+                if not ours:
+                    continue
+                matches = []
+                if c["res"] and budget[0] > 0:
+                    budget[0] -= 1
+                    keys = {name_key(p["name"]) for p in ours}
+                    matches = [m for m in parse_tournament_matches(f.get(f.absolute(c["res"])))
+                               if any(name_key(x) in keys for x in m["a"] + m["b"])]
+                    ttr_of = {name_key(p["name"]): p["ttr"] for p in players}
+                    for m in matches:
+                        m["ttrA"] = [ttr_of.get(name_key(x)) for x in m["a"]]
+                        m["ttrB"] = [ttr_of.get(name_key(x)) for x in m["b"]]
+                out_comps.append({"id": c["id"], "name": c["name"], "class": c["class"], "when": c["when"], "hasResults": bool(c["res"]),
+                                  "field": len(players), "ours": ours, "matches": matches})
+            cache["tournaments"][row["id"]] = {
+                "id": row["id"], "name": re.sub(r"\s+", " ", title), "date": row["date"], "dateTo": row["dateTo"], "region": row["region"],
+                "url": f.absolute(row["url"]), "competitions": out_comps, "fetched": now.isoformat(timespec="seconds"),
+                "final": end < today.isoformat() and all(c["hasResults"] for c in out_comps)}
+            print(f"• Turnier {title[:60]}: {sum(len(c['ours']) for c in out_comps)} Vereinsspieler", flush=True)
+        except Blocked:
+            raise
+        except Exception as e:
+            print("  Turnier übersprungen:", row["id"], e)
+    # alte Turniere (älter als 1 Jahr) entfernen
+    cutoff = (today - dt.timedelta(days=365)).isoformat()
+    cache["tournaments"] = {k: v for k, v in cache["tournaments"].items() if (v.get("dateTo") or v.get("date") or "") >= cutoff}
+    return cache
+
 def run(cfg, dry_run=False):
     club_url = cfg["clubUrl"]
     if "HIER_VEREINSNUMMER" in club_url:
@@ -954,6 +1110,15 @@ def run(cfg, dry_run=False):
             if not h or h[-1][1] != cp["ttr"]:
                 h.append([today, cp["ttr"]])
 
+    try:
+        tourn = update_tournaments(f, club_nr, now, set(club_players))
+    except Blocked:
+        raise
+    except Exception as e:
+        print("Turniere übersprungen:", e)
+        tourn = None
+    if not dry_run and tourn is not None:
+        (DATA / "tournaments.json").write_text(json.dumps(tourn, ensure_ascii=False, separators=(",", ":")), "utf-8")
     if not dry_run:
         (DATA / "ttr_clubs.json").write_text(json.dumps(ttr_cache, ensure_ascii=False, separators=(",", ":")), "utf-8")
     club_json = {
