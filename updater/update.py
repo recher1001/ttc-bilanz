@@ -99,6 +99,7 @@ class Fetcher:
         self.count = 0
         self._last = 0.0
         self.final_url = base
+        self.memo = {}
         # Cookies merken, damit die click-TT-Anmeldung für alle weiteren Seiten gilt
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -106,7 +107,11 @@ class Fetcher:
         return urllib.parse.urljoin(self.base, href)
 
     def get(self, url: str) -> BeautifulSoup:
-        return self._open(self.absolute(url))
+        url = self.absolute(url)
+        if url not in self.memo:
+            self.memo[url] = (self._open(url), self.final_url)
+        soup, self.final_url = self.memo[url]
+        return soup
 
     def post(self, url: str, fields: dict, referer: str) -> BeautifulSoup:
         return self._open(url, urllib.parse.urlencode(fields).encode(), referer)
@@ -171,30 +176,6 @@ def dump(url: str, html: str):
     d = DATA / "debug"
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{kind}-{n}.html").write_text(f"<!-- {url} -->\n" + html, "utf-8")
-
-
-def probe(f, cid: str, season: str):
-    """Zur Fehlersuche: welche öffentlichen Vereinsseiten gibt es (Ergebnis in data/debug/probe.txt)?"""
-    q = urllib.parse.quote(season)
-    urls = [f"clubMeetings?club={cid}",
-            f"clubMeetings?club={cid}&searchType=1&searchTimeRangeFrom=01.07.2026&searchTimeRangeTo=30.06.2027&selectedTeamId=WONoSelectionString&searchMeetings=Suchen",
-            f"clubTeams?club={cid}", f"clubTeams?club={cid}&seasonName={q}",
-            f"clubPools?club={cid}", f"clubPools?displayTyp=vorrunde&club={cid}&contestType=Erwachsene&seasonName={q}",
-            f"clubPools?displayTyp=rueckrunde&club={cid}&contestType=Erwachsene&seasonName={q}",
-            f"clubPools?displayTyp=vorrunde&club={cid}&contestType=Jugend+19&seasonName={q}"]
-    lines = []
-    for u in urls:
-        try:
-            soup = f.get(CT + u)
-            champs = sorted({query_param(a["href"], "championship") for a in soup.find_all("a", href=True) if query_param(a["href"], "championship")})
-            heads = [t["headers"][:8] for t in read_tables(soup)][:4]
-            lines.append(f"{u} -> {f.final_url} | {len(f.last_html)} | champs={champs} | tables={heads}")
-            name = re.sub(r"\W+", "_", u)[:60]
-            (DATA / "debug" / f"probe-{name}.html").write_text(f.last_html, "utf-8")
-        except Exception as e:
-            lines.append(f"{u} -> {e}")
-    (DATA / "debug").mkdir(parents=True, exist_ok=True)
-    (DATA / "debug" / "probe.txt").write_text("\n".join(lines), "utf-8")
 
 
 # ---------------------------------------------------------------- Anmeldung bei click-TT
@@ -599,7 +580,9 @@ def championship_candidates(found, round_):
 def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
     """Mannschaften des Vereins in click-TT finden – nur über öffentliche Seiten."""
     notes, champs, club_link = [], [], None
-    for q in (club_nr, own_club):
+    if cfg.get("clickttClubId"):
+        club_link = CT + f"clubInfoDisplay?club={cfg['clickttClubId']}"
+    for q in ([] if club_link else [club_nr, own_club]):
         if not q:
             continue
         try:
@@ -625,28 +608,46 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
             break
     notes.append(f"Spielrunden: {champs or '-'}")
 
-    # Weg 1: Vereinsseite in click-TT (falls öffentlich)
+    def own_portrait(group_page, teamtable, team_name):
+        portraits = links_with(group_page, "teamPortrait")
+        href = next((h for h, _, _ in portraits if teamtable and query_param(h, "teamtable") == teamtable), None)
+        if not href:
+            own = [(h, txt) for h, txt, _ in portraits if is_own(txt)]
+            href = next((h for h, txt in own if roman(txt) == roman(team_name)), own[0][0] if len(own) == 1 else None)
+        return f.absolute(href) if href else None
+
+    # Weg 1: Mannschaftsliste des Vereins in click-TT (öffentlich), Gruppenseite → eigenes Porträt
     if club_link:
+        cid = query_param(club_link, "club")
         try:
-            club = f.get(club_link)
-            pages = [club] + [f.get(h) for h, _, _ in links_with(club, "clubTeams")[:1]]
+            club_teams = f.get(CT + f"clubTeams?club={cid}")
             teams, seen = [], set()
-            for page in pages:
-                for href, text, a in links_with(page, "teamPortrait"):
-                    key = (query_param(href, "teamtable"), query_param(href, "championship"))
-                    if key in seen or "pokal" in (key[1] or "").lower():
-                        continue
-                    seen.add(key)
-                    tr = a.find_parent("tr")
-                    row = [norm(td.get_text(" ", strip=True)) for td in tr.find_all("td")] if tr else []
-                    league = next((c for c in row if c and c != text and not re.fullmatch(r"[\d\s:./-]*", c)), "")
-                    teams.append({"name": text, "league": league, "url": f.absolute(href)})
+            for tr in club_teams.find_all("tr"):
+                cells = tr.find_all("td")
+                link = next((a["href"] for a in tr.find_all("a", href=True) if "groupPage?" in a["href"]), None)
+                if not cells or not link or "pokal" in (query_param(link, "championship") or "").lower():
+                    continue
+                name = norm(cells[0].get_text(" ", strip=True))
+                key = (query_param(link, "championship"), query_param(link, "group"), name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                league = norm(re.sub(r"\(Bayerischer TTV[^)]*\)", "", cells[1].get_text(" ", strip=True))) if len(cells) > 1 else ""
+                try:
+                    href = own_portrait(f.get(link), None, name)
+                except RuntimeError as e:
+                    notes.append(f"{name}: {e}")
+                    continue
+                if href:
+                    teams.append({"name": name, "league": league, "url": href})
+                else:
+                    notes.append(f"{name}: eigene Mannschaft in der Gruppe nicht erkannt")
             if teams:
-                notes.append("über die click-TT-Vereinsseite")
-                return teams, pages, club_link, notes
-            notes.append("Vereinsseite ohne Mannschaften")
+                notes.append("über die click-TT-Mannschaftsliste")
+                return teams, [], club_link, notes
+            notes.append("Mannschaftsliste leer")
         except (RuntimeError, Blocked) as e:
-            notes.append(f"Vereinsseite: {e}")
+            notes.append(f"Mannschaftsliste: {e}")
 
     # Weg 2: Mannschaften von bttv.de, dann die öffentlichen Gruppenseiten von click-TT
     try:
@@ -668,25 +669,15 @@ def discover_teams(f: Fetcher, club_nr: str, own_club: str, is_own, cfg):
         if group_page is None:
             notes.append(f"{t['name']}: Gruppe {t['group']} nicht gefunden")
             continue
-        portraits = links_with(group_page, "teamPortrait")
-        href = next((h for h, _, _ in portraits if query_param(h, "teamtable") == t["teamtable"]), None)
-        if not href:
-            own = [(h, txt) for h, txt, _ in portraits if is_own(txt)]
-            href = next((h for h, txt in own if roman(txt) == roman(t["name"])), own[0][0] if len(own) == 1 else None)
+        href = own_portrait(group_page, t["teamtable"], t["name"])
         if not href:
             notes.append(f"{t['name']}: eigene Mannschaft in Gruppe {t['group']} nicht erkannt")
             continue
-        teams.append({"name": t["name"], "league": t["league"], "url": f.absolute(href)})
+        teams.append({"name": t["name"], "league": t["league"], "url": href})
         if used not in champs:
             champs.append(used)
     notes.append("über bttv.de und die Gruppenseiten")
-    pages = []
-    if club_link:
-        try:
-            pages = [f.get(club_link)]
-        except (RuntimeError, Blocked):
-            pass
-    return teams, pages, club_link or f"https://www.bttv.de/ligen/vereine/verein/v/{club_nr}", notes
+    return teams, [], club_link or f"https://www.bttv.de/ligen/vereine/verein/v/{club_nr}", notes
 
 
 # ---------------------------------------------------------------- Hauptablauf
@@ -703,6 +694,10 @@ def run(cfg, dry_run=False):
     if "HIER_VEREINSNUMMER" in club_url:
         notice("Noch keine Vereinsadresse in updater/config.json (clubUrl) – es bleiben die Beispieldaten.")
         return
+    if cfg.get("season", "auto") == "auto":  # Saison wechselt im Juli
+        today = dt.date.today()
+        y = today.year if today.month >= 7 else today.year - 1
+        cfg["season"] = f"{y}/{(y + 1) % 100:02d}"
     m = re.search(r"/verein/(\d+)", club_url)
     club_nr = str(cfg.get("clubNumber") or (m.group(1) if m else ""))
     f = Fetcher(CT, cfg.get("userAgent", "ttc-bilanz/1.0"), float(cfg.get("delaySeconds", 2)))
@@ -729,8 +724,6 @@ def run(cfg, dry_run=False):
         print("Bei click-TT angemeldet.", flush=True)
 
     teams, pages, club_url, notes = discover_teams(f, club_nr, own_club, is_own, cfg)
-    if os.environ.get("TTC_DEBUG") and "club=" in club_url:
-        probe(f, query_param(club_url, "club"), cfg.get("season", ""))
     if not teams:
         raise RuntimeError("Keine Mannschaften gefunden. " + " | ".join(notes)[:1500])
     print(f"{len(teams)} Mannschaften gefunden ({'; '.join(notes)})", flush=True)
@@ -741,15 +734,17 @@ def run(cfg, dry_run=False):
 
     def club_ttr(club_id, max_age_days, page=None):
         entry = ttr_cache["clubs"].get(club_id)
-        if entry and now - dt.datetime.fromisoformat(entry["fetched"]) < dt.timedelta(days=max_age_days):
+        if entry and entry["ttr"] and now - dt.datetime.fromisoformat(entry["fetched"]) < dt.timedelta(days=max_age_days):
             return entry["ttr"]
         if refreshed[0] >= 15 and entry:  # pro Lauf nur einen Teil auffrischen
             return entry["ttr"]
         refreshed[0] += 1
         out = {}
         try:
-            page = page or f.get(CT + "clubInfoDisplay?club=" + club_id)
-            links = [h for h, _, _ in links_with(page, "clubPools")]
+            page = f.get(CT + "clubPools?club=" + club_id)
+            season = cfg.get("season", "")
+            links = [h for h, _, _ in links_with(page, "clubPools")
+                     if query_param(h, "displayTyp") in ("vorrunde", "rueckrunde") and season in (query_param(h, "seasonName") or season)]
             for href in dict.fromkeys(links):
                 for k, v in parse_ttr_lists(f.get(href)).items():
                     out.setdefault(k, {}).update(v)
@@ -762,7 +757,7 @@ def run(cfg, dry_run=False):
         return out
 
     own_id = query_param(club_url, "club") if "clubInfoDisplay" in club_url else None
-    ttr = club_ttr(own_id, 1, pages[0] if pages else None) if own_id else {}
+    ttr = club_ttr(own_id, 1) if own_id else {}
 
     reports = {}
     opponents = {}
