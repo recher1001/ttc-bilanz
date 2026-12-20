@@ -779,13 +779,15 @@ def update_tournaments(f, club_nr, now, own_keys):
             raise
         except Exception as e:
             print("  Turnierkalender übersprungen:", mth, e)
-    budget = [60]  # höchstens so viele Turnierseiten pro Lauf
+    budget = [90]  # höchstens so viele Turnierseiten pro Lauf
     lo, hi = (today - dt.timedelta(days=42)).isoformat(), (today + dt.timedelta(days=70)).isoformat()
     iso_today = today.isoformat()
 
-    def prio(r):  # laufende zuerst, dann die jüngsten, kommende zuletzt
+    def prio(r):  # laufende zuerst, dann kommende ohne Details (nur 1 Seite), dann die jüngsten, übrige kommende zuletzt
         end = r["dateTo"] or r["date"] or ""
-        return (0 if (r["date"] or "") <= iso_today <= end else 1 if end < iso_today else 2, "" if end >= iso_today else "~" + str(10**9 - int(end.replace("-", "") or 0)), r["date"] or "")
+        o = cache["tournaments"].get(r["id"]) or {}
+        lacks = (r["date"] or "") > iso_today and ("ages" not in o or not o.get("pdf"))
+        return (0 if (r["date"] or "") <= iso_today <= end else 1 if lacks else 2 if end < iso_today else 3, "" if end >= iso_today else "~" + str(10**9 - int(end.replace("-", "") or 0)), r["date"] or "")
     for row in sorted({r["id"]: r for r in rows}.values(), key=prio):
         if not row["date"] or not (lo <= (row["dateTo"] or row["date"]) and row["date"] <= hi):
             continue
@@ -813,7 +815,7 @@ def update_tournaments(f, club_nr, now, own_keys):
             signup = next((h for h, x in links if re.search(r"anmeld|meldung|registr|nennung", x + " " + h, re.I)
                            and "TournamentReportFOP" not in h and "tournamentPlayerList" not in h), None)
             web = next((h for h, x in links if h.startswith("http") and "click-tt.de" not in h and "bttv.de" not in h
-                        and not re.search(r"facebook|instagram|twitter|youtube|nuliga|mytischtennis\.de/?$", h)), None)
+                        and not re.search(r"facebook|instagram|twitter|youtube|nuliga|mytischtennis|datenautomaten", h)), None)
             info_text = norm(d.get_text(" ", strip=True))
             m_dead = re.search(r"Meldeschluss[:\s]*([0-9.]+\s*[0-9:]*\s*(Uhr)?)", info_text)
             m_place = re.search(r"(Austragungsort|Spiellokal|Halle)[:\s]+(.{5,90}?)(?=\s(?:Veranstalter|Ausrichter|Turnierleitung|Meldeschluss|Konkurrenzen|Startgeld|Kontakt)\b|$)", info_text)
@@ -832,7 +834,14 @@ def update_tournaments(f, club_nr, now, own_keys):
             if old and row["date"] <= today.isoformat() and now - dt.datetime.fromisoformat(old["fetched"]) < dt.timedelta(hours=20):
                 known = {c["id"] for c in old["competitions"]}
                 comps = [c for c in comps if c["id"] in known]
+            far = row["date"] > (today + dt.timedelta(days=14)).isoformat()
+            old_comps = {c["id"]: c for c in (cache["tournaments"].get(row["id"]) or {}).get("competitions", [])}
             for c in comps:
+                if far:  # Teilnehmerlisten erst 2 Wochen vorher laden – bis dahin reichen die Eckdaten
+                    oc = old_comps.get(c["id"], {})
+                    out_comps.append({"id": c["id"], "name": c["name"], "class": c["class"], "when": c["when"], "hasResults": False,
+                                      "field": oc.get("field", 0), "ours": oc.get("ours", []), "matches": [], "open": c.get("open", "")})
+                    continue
                 if budget[0] <= 0:
                     break
                 budget[0] -= 1
