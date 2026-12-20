@@ -1,7 +1,7 @@
 // TTC Bilanz – reine Browser-App ohne Build-Schritt. Liest data/*.json und
 // aktualisiert sich selbst, sobald neue Daten veröffentlicht werden.
 
-import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=15";
+import { enhance, confetti, embers, spotlight, ripples, wipe, bootDone, scramble, parallax } from "./fx.js?v=16";
 embers(); spotlight(); ripples(); parallax();
 
 const REFRESH_MS = 60_000;
@@ -1082,17 +1082,16 @@ function placeOf(m) {
 const placeLabel = (v) => [v.name, v.addr].filter(Boolean).join(", ");
 const placeShort = (v) => v.name || v.addr;
 const mapsHref = (v) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeLabel(v))}`;
-// Kartenkacheln (OpenStreetMap-Daten, Stil von CARTO) – passend zum Hell-/Dunkelmodus
+// Kartenkacheln von OpenStreetMap (ohne Schlüssel) – im Dunkelmodus per Farbfilter abgedunkelt
 function miniMap(v, big = false) {
   const lbl = esc(placeLabel(v));
   if (v?.lat == null) return `<span class="minimap nomap ${big ? "big" : ""}" data-maps="${esc(mapsHref(v))}" role="link" aria-label="Karte: ${lbl}"><span class="mm-grid"></span><span class="mm-pin"></span></span>`;
   const z = big ? 15 : 14, n = 2 ** z, rad = (v.lat * Math.PI) / 180;
   const x = ((v.lon + 180) / 360) * n, y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
   const tx = Math.floor(x), ty = Math.floor(y), fx = x - tx, fy = y - ty;
-  const style = document.documentElement.dataset.theme === "light" ? "light_all" : "dark_all";
   const xs = big ? [-2, -1, 0, 1, 2] : [0, fx < 0.5 ? -1 : 1], ys = big ? [-1, 0, 1] : [0, fy < 0.5 ? -1 : 1];
-  const tiles = xs.flatMap((dx) => ys.map((dy) => `<img alt="" loading="lazy" decoding="async" draggable="false" onerror="this.remove()" src="https://${"abcd"[(tx + dx + ty + dy) & 3]}.basemaps.cartocdn.com/${style}/${z}/${tx + dx}/${ty + dy}${big ? "@2x" : ""}.png" style="left:calc(50% + ${Math.round((dx - fx) * 256)}px);top:calc(50% + ${Math.round((dy - fy) * 256)}px)">`)).join("");
-  return `<span class="minimap ${big ? "big" : ""}" data-maps="${esc(mapsHref(v))}" role="link" aria-label="Karte: ${lbl} – in Google Maps öffnen"><span class="mm-tiles">${tiles}</span><span class="mm-pin"></span>${big ? `<span class="mm-attr">© OpenStreetMap · © CARTO</span>` : ""}</span>`;
+  const tiles = xs.flatMap((dx) => ys.map((dy) => `<img alt="" loading="lazy" decoding="async" draggable="false" onerror="this.remove()" src="https://tile.openstreetmap.org/${z}/${tx + dx}/${ty + dy}.png" style="left:calc(50% + ${Math.round((dx - fx) * 256)}px);top:calc(50% + ${Math.round((dy - fy) * 256)}px)">`)).join("");
+  return `<span class="minimap ${big ? "big" : ""}" data-maps="${esc(mapsHref(v))}" role="link" aria-label="Karte: ${lbl} – in Google Maps öffnen"><span class="mm-tiles">${tiles}</span><span class="mm-pin"></span>${big ? `<span class="mm-attr">© OpenStreetMap</span>` : ""}</span>`;
 }
 function placeCard(m, title = "📍 Spielort") {
   const v = placeOf(m);

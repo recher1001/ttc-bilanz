@@ -850,3 +850,6 @@ a.card:active, .match:active, .hall-slot:active { transform: scale(.985); }
 .mini-games .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-games .who small { display: block; color: var(--muted); font-size: .75rem; }
 .ltxt { display: inline; }
+/* OpenStreetMap-Kacheln: im Dunkelmodus abgedunkelt, im Hellmodus original */
+.minimap .mm-tiles { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.55); }
+:root[data-theme="light"] .minimap .mm-tiles { filter: saturate(.85); }
