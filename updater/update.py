@@ -394,6 +394,7 @@ def parse_meetings(soup):
         date_c = find_col(h, r"^Datum")
         time_c = find_col(h, r"^Zeit")
         res_c = find_col(h, r"^Spiele$|^Erg")
+        ort_c = find_col(h, r"^Ort$")
         out, last_date = [], None
         for r in t["rows"]:
             home, away = cell(r, home_c)["plain"], cell(r, away_c)["plain"]
@@ -411,6 +412,12 @@ def parse_meetings(soup):
                     if re.search(r"groupMeetingReport|spielbericht|begegnung", l, re.I):
                         report = l
             result = pair(cell(r, res_c)["plain"]) if res_c is not None else None
+            venue = None
+            vc = cell(r, ort_c)
+            for l in vc["links"]:
+                if "clubInfoDisplay" in l and query_param(l, "club"):
+                    nm = re.search(r"\((\d+)\)", vc["plain"])
+                    venue = f"{query_param(l, 'club')}:{nm.group(1) if nm else 1}"
             status = None
             if re.search(r"verlegt|abgesetzt|kampflos|n\.?\s*an", row_text, re.I):
                 status = norm(re.search(r"verlegt|abgesetzt|kampflos|n\.?\s*an\.?", row_text, re.I).group())
@@ -422,6 +429,7 @@ def parse_meetings(soup):
                 "result": result,
                 "status": status,
                 "reportUrl": report,
+                "venue": venue,
             })
         if out:
             return out
@@ -877,6 +885,63 @@ def update_tournaments(f, club_nr, now, own_keys):
     cache["tournaments"] = {k: v for k, v in cache["tournaments"].items() if (v.get("dateTo") or v.get("date") or "") >= cutoff}
     return cache
 
+def parse_club_venues(soup):
+    """Spiellokale von clubInfoDisplay: {Nummer: {name, addr, maps, info}}."""
+    lines = [norm(x) for x in soup.get_text("\n", strip=True).split("\n") if norm(x)]
+    routes = [a["href"] for a in soup.find_all("a", href=True) if a.get_text(strip=True) == "Routenplaner"]
+    out, ri = {}, 0
+    starts = [(i, re.match(r"^Spiellokal\s*(\d+)$", l).group(1)) for i, l in enumerate(lines) if re.match(r"^Spiellokal\s*(\d+)$", l)]
+    for k, (i, n) in enumerate(starts):
+        end = starts[k + 1][0] if k + 1 < len(starts) else len(lines)
+        block = []
+        for l in lines[i + 1:end]:
+            if re.match(r"^(Spielbetrieb|Mannschaften und|Für den Inhalt)", l):
+                break
+            block.append(l)
+        if not block:
+            continue
+        addr = next((l for l in block if re.search(r"\b\d{5}\b", l)), None)
+        maps = None
+        if "Routenplaner" in block:
+            maps = routes[ri] if ri < len(routes) else None
+            ri += 1
+        extra = [l for l in block[1:] if l not in (addr, "Routenplaner") and not re.search(r"https?://|www\.|^(Mobil|Tel|Telefon|Fax)\b|^[\d /+-]{6,}$", l)]
+        out[n] = {"name": block[0] if block[0] != addr else "", "addr": addr or "", "maps": maps, "info": " · ".join(extra)[:120]}
+    return out
+
+
+def update_venues(f, out_teams, now, dry_run):
+    path = DATA / "venues.json"
+    cache = load_json(path, {})
+    need = set()
+    for t in out_teams:
+        for m in t["matches"] + t.get("group", []):
+            if m.get("venue"):
+                need.add(m["venue"].split(":")[0])
+    budget = 60
+    for cid in sorted(need, key=lambda c: cache.get(c, {}).get("fetched", "")):
+        e = cache.get(cid)
+        if e and now - dt.datetime.fromisoformat(e["fetched"]) < dt.timedelta(days=30 if e.get("list") else 2):
+            continue
+        if budget <= 0:
+            break
+        budget -= 1
+        try:
+            cache[cid] = {"fetched": now.isoformat(timespec="seconds"), "list": parse_club_venues(f.get(CT + f"clubInfoDisplay?club={cid}"))}
+        except Blocked:
+            raise
+        except Exception as ex:
+            print("  Spiellokal", cid, ex)
+    if not dry_run:
+        path.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")), "utf-8")
+    out = {}
+    for cid in need:
+        for n, v in (cache.get(cid, {}).get("list") or {}).items():
+            out[f"{cid}:{n}"] = v
+    print(f"• Spiellokale: {len(out)} Hallen von {len(need)} Vereinen ({60 - budget} neu geladen)", flush=True)
+    return out
+
+
 def run(cfg, dry_run=False):
     club_url = cfg["clubUrl"]
     if "HIER_VEREINSNUMMER" in club_url:
@@ -1008,18 +1073,32 @@ def run(cfg, dry_run=False):
                 "championship": query_param(f.absolute(group_href), "championship"),
                 "group": query_param(f.absolute(group_href), "group")})
             try:
-                full = [m for m in parse_meetings(f.get(full_url)) if team_full in (m["home"], m["away"])]
+                all_group = parse_meetings(f.get(full_url))
+                full = [m for m in all_group if team_full in (m["home"], m["away"])]
             except RuntimeError as e:
-                full = []
+                all_group, full = [], []
                 print("  Gesamtspielplan übersprungen:", e)
+            venue_of = {(m["home"], m["away"]): m["venue"] for m in full if m.get("venue")}
+            for m in matches:
+                if not m.get("venue"):
+                    m["venue"] = venue_of.get((m["home"], m["away"]))
             known_keys = {(m["home"], m["away"], m["date"]) for m in matches}
             pairs = {(m["home"], m["away"]) for m in matches if m["result"]}
             for m in full:
                 if (m["home"], m["away"], m["date"]) in known_keys or (m["home"], m["away"]) in pairs:
                     continue
                 matches.append(m)
+        else:
+            all_group = []
         if not matches and group:
             matches = [m for m in parse_meetings(group) if team_full in (m["home"], m["away"])]
+        if not all_group and group:
+            all_group = parse_meetings(group)
+        # alle Begegnungen der Liga (auch ohne uns) – für Gegner-Ansicht und gemeinsame Gegner
+        group_matches = [{"date": m["date"], "time": m["time"], "home": m["home"], "away": m["away"], "result": m["result"],
+                          "status": m["status"], "venue": m["venue"],
+                          "report": f.absolute(m["reportUrl"]) if m.get("reportUrl") else None}
+                         for m in all_group if m["home"] and m["away"]]
         add_reports(matches)
 
         if not table:
@@ -1073,6 +1152,7 @@ def run(cfg, dry_run=False):
             "league": team["league"],
             "table": table,
             "matches": sorted(matches, key=lambda m: (m["date"] or "9999", m["time"] or "")),
+            "group": sorted(group_matches, key=lambda m: (m["date"] or "9999", m["time"] or "")),
             "players": players,
             "_order": order[id(team)],
         })
@@ -1120,6 +1200,15 @@ def run(cfg, dry_run=False):
         add_reports(mine)
         print(f"• Pokal {cup['name']}: {len(mine)} Begegnungen", flush=True)
         target["matches"] = sorted(target["matches"] + mine, key=lambda m: (m["date"] or "9999", m["time"] or ""))
+
+    # Spiellokale (Halle + Adresse) der Heimvereine
+    try:
+        venues = update_venues(f, out_teams, now, dry_run)
+    except Blocked:
+        raise
+    except Exception as e:
+        print("Spiellokale übersprungen:", e)
+        venues = {}
 
     # Spieler des Vereins zusammenführen + TTR-Verlauf
     today = dt.date.today().isoformat()
@@ -1177,6 +1266,7 @@ def run(cfg, dry_run=False):
         "players": club_players,
         "opponents": opponents,
         "opponentsFetched": roster_stamp if roster_cache else now.isoformat(timespec="seconds"),
+        "venues": venues,
     }
     print(f"Fertig: {f.count} Seiten abgerufen, {len(reports)} Spielberichte, {len(club_players)} Spieler.")
     if dry_run:
