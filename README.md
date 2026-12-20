@@ -24,6 +24,11 @@ ohne Server und ohne Anmeldung.
 - **Hallenbelegung**: wann bei uns ein Heimspiel ist und welche Mannschaft spielt.
 - **Turniere** aus dem öffentlichen click-TT-Turnierkalender (Oberbayern und Landesverband): wer von uns gemeldet
   ist, alle Spiele mit Gegner, Q-TTR, Sätzen und Platzierung. Während eines Turniers aktualisiert es sich laufend.
+- **Spielorte**: bei jedem anstehenden Spiel die Halle mit Adresse und kleiner Karte (OpenStreetMap). Antippen öffnet
+  Google Maps. Im Kalender-Export steht der Ort mit. Die Hallen kommen aus den Vereinsseiten von click-TT.
+- **Alle Gegner**: jede Mannschaft aus unseren Ligen mit allen Ergebnissen der Saison (auch gegen andere Teams) und
+  dem Vergleich über **gemeinsame Gegner**: „Die haben gegen X verloren, wir haben gegen X gewonnen“.
+- **Kommende Turniere** mit Altersklasse, Ausschreibung (PDF) und Anmeldelink.
 - **TTR-Rechner**: Q-TTR-Änderung für beliebige Gegner und Ergebnisse ausrechnen.
 - **Kalender-Export** (.ics): alle kommenden Spiele der eigenen Mannschaft mit einem Knopf, ein einzelnes Spiel
   oder die Hallenbelegung.
