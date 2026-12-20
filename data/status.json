@@ -1,1 +1,1 @@
-{"ok": false, "message": "Login: Zugangsdaten fehlen (Secrets CLICKTT_USER / CLICKTT_PASSWORD). Seite ttde-id.liga.nu/oauth2/authz/ttde 'click-TT ID' Formulare=['POST ttde-id.liga.nu/oauth2/login.loginform [t:ac:hidden, t:formdata:hidden, username:text, password:password, submit_0:submit]'] Skripte=['ttde-id.liga.nu/oauth2/assets/stack/z923c8f52/de/core.js'] Captcha=nein", "since": "2026-12-20T13:49:51+00:00", "login": "problem"}
+{"ok": true, "message": "ok", "since": "2026-12-20T14:37:52+00:00"}
