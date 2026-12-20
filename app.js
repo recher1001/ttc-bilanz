@@ -698,21 +698,30 @@ function viewTournament(id) {
   if (!t) return notFound();
   const link = (n) => (S.club.players[nameKey(n)] ? `<a href="#/spieler/${nameKey(n)}">${esc(n)}</a>` : esc(n));
   const comps = t.competitions.map((c) => {
-    const ours = new Set(c.ours.map((p) => nameKey(p.name)));
-    const rows = (c.matches || []).map((m) => {
-      const side = m.a.some((n) => ours.has(nameKey(n))) ? "a" : "b", o = side === "a" ? "b" : "a";
+    const row = (m, key) => {
+      const side = m.a.some((n) => nameKey(n) === key) ? "a" : "b", o = side === "a" ? "b" : "a";
       const won = m.winner === side, res = side === "a" ? m.result : [...m.result].reverse();
       const my = (m["ttr" + side.toUpperCase()] || [])[0], their = (m["ttr" + o.toUpperCase()] || [])[0];
       const exp = my && their && m.a.length === 1 ? winProb(my, their) : null;
       const sets = m.sets.map((x) => { const [p, q] = x.split(":"); return side === "a" ? `${p}:${q}` : `${q}:${p}`; });
       return `<div class="tmatch"><div class="when small muted">${esc((m.round || "").replace(/^Endrunde\s*/, ""))}${m.time ? ` · ${esc(m.time)}` : ""}</div>
-        <div class="teams"><div><strong>${m[side].map(link).join(" / ")}</strong> <span class="muted">gegen</span> ${m[o].map(esc).join(" / ")}${their ? ` <span class="muted small">(${their})</span>` : ""}</div>
+        <div class="teams"><div>gegen <strong>${m[o].map(esc).join(" / ")}</strong>${their ? ` <span class="muted small">(${their})</span>` : ""}${m.a.length > 1 ? ` <span class="muted small">Doppel mit ${esc(m[side].filter((n) => nameKey(n) !== key).join(", "))}</span>` : ""}</div>
           <div class="meta">${sets.join(", ")}${exp != null ? ` · Chance vorher ${Math.round(exp * 100)}%` : ""} ${exp != null && won && exp < .4 ? `<span class="tag upset">Überraschung</span>` : ""}</div></div>
         ${pill(res, won ? "win" : "loss")}</div>`;
+    };
+    const people = c.ours.map((p) => {
+      const key = nameKey(p.name), s = ourStats(c, p);
+      const ko = (m) => (/KO|Finale|Endrunde/i.test(m.round || "") && !/Vorrunde|Gruppe/i.test(m.round || "") ? 1 : 0);
+      const ms = (c.matches || []).filter((m) => [...m.a, ...m.b].some((n) => nameKey(n) === key)).map((m, i) => [m, i]).sort((x, y) => ko(x[0]) - ko(y[0]) || x[1] - y[1]).map((x) => x[0]);
+      const open = key === S.me || c.ours.length <= 2;
+      return `<details class="tplayer" ${open ? "open" : ""}><summary>
+          <span class="tpn"><strong>${esc(p.name)}</strong> <span class="muted small">Q-TTR ${p.ttr ?? "–"}</span></span>
+          <span class="tps">${s.n ? `<span class="pill ${s.w >= s.l ? "win" : "loss"}">${s.w}:${s.l}</span>` : ""}${p.place ? ` <span class="tag upset">Platz ${esc(p.place)}</span>` : ""}<span class="chev">▾</span></span></summary>
+        ${ms.map((m) => row(m, key)).join("") || `<div class="muted small" style="padding:.5rem 0">${c.hasResults ? "Noch keine Spiele eingetragen." : "Ergebnisse noch nicht veröffentlicht – kommen automatisch."}</div>`}
+        ${S.club.players[key] ? `<a class="small" href="#/spieler/${key}">Profil von ${esc(p.name.split(" ")[0])} →</a>` : ""}</details>`;
     }).join("");
     return `<section class="card reveal" style="margin-bottom:1rem"><div class="spread"><h2 style="margin:0">${esc(c.name)} <span class="muted small">${esc(c.class)}</span></h2><span class="muted small">${esc(c.when)} · ${c.field} Teilnehmer</span></div>
-      <div class="tourn-people" style="margin:.8rem 0">${c.ours.map((p) => { const s = ourStats(c, p); return `<span class="tp"><strong>${link(p.name)}</strong> <span class="muted small">Q-TTR ${p.ttr ?? "–"}</span>${s.n ? ` <span class="pill ${s.w >= s.l ? "win" : "loss"}">${s.w}:${s.l}</span>` : ""}${p.place ? ` <span class="tag upset">Platz ${esc(p.place)}</span>` : ""}</span>`; }).join("")}</div>
-      ${rows || `<div class="muted small">${c.hasResults ? "Noch keine Spiele von uns eingetragen." : "Ergebnisse sind noch nicht veröffentlicht – kommen automatisch, sobald der Ausrichter sie einträgt."}</div>`}</section>`;
+      <div style="margin-top:.6rem">${people}</div></section>`;
   }).join("");
   return `<div class="card hero-mini reveal" style="margin-bottom:1rem;padding:1.5rem"><div class="streaks"></div>
       <div class="eyebrow">${tournDates(t)} · ${esc(t.region || "")}</div><h1 style="margin:.3rem 0">${esc(t.name)}</h1>

@@ -435,3 +435,11 @@ dialog::backdrop { background: rgba(3, 6, 12, .6); backdrop-filter: blur(6px); }
 .tmatch .teams{min-width:0}
 .tmatch .meta{font-size:.8rem;color:var(--muted)}
 @media (max-width:600px){.tmatch{grid-template-columns:1fr auto}.tmatch .when{grid-column:1/-1;margin-bottom:-.4rem}}
+.tplayer{border-top:1px solid var(--line)}
+.tplayer summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:.6rem;padding:.7rem .2rem;cursor:pointer}
+.tplayer summary::-webkit-details-marker{display:none}
+.tplayer .tps{display:inline-flex;align-items:center;gap:.4rem;flex-shrink:0}
+.tplayer .chev{transition:transform .2s;color:var(--muted)}
+.tplayer[open] .chev{transform:rotate(180deg)}
+.tplayer .tmatch{border-top:1px dashed var(--line)}
+.tplayer > a{display:inline-block;margin:.3rem 0 .7rem}
