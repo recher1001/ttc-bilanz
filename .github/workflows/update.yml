@@ -2,8 +2,10 @@
 # Läuft nur, wenn dieser Ordner das Hauptverzeichnis eines eigenen Repositorys ist.
 name: Daten aktualisieren
 on:
-  schedule:
-    - cron: "*/30 * * * *"
+  # Zeitplan pausiert: click-TT ist für Bayern nicht mehr öffentlich (nur noch mit Login).
+  # Wieder einschalten, sobald eine erlaubte Datenquelle eingerichtet ist.
+  # schedule:
+  #   - cron: "*/30 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
